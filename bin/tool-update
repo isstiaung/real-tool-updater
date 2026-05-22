@@ -1,0 +1,210 @@
+#!/usr/bin/env zsh
+#
+# tool-update — update every package manager on your Mac in one command.
+# See CLAUDE.md for the full design. macOS + zsh only.
+
+emulate -L zsh
+setopt no_nomatch       # a missing glob is not fatal — fail-soft
+
+VERSION="1.0.0"
+
+# --- locate ourselves -------------------------------------------------------
+SCRIPT=${0:A}
+BIN_DIR=${SCRIPT:h}
+ROOT_DIR=${BIN_DIR:h}
+SRC_DIR=$ROOT_DIR/src
+
+# --- defaults ---------------------------------------------------------------
+DRY_RUN=0
+QUIET=0
+USE_COLOR=1
+DO_REPORT=0
+DO_AUDIT=0
+SECURITY_ONLY=0
+DO_MACOS=0
+ONLY=""
+SKIP=""
+
+[[ -t 1 ]] || USE_COLOR=0   # no colors when piped
+
+show_help() {
+  cat <<'EOF'
+tool-update — update every package manager on your Mac
+
+USAGE
+  tool-update [options]
+
+OPTIONS
+  --dry-run         Show what would update; change nothing
+  --report          Also save a full markdown report to ~/tool-update-reports/
+  --audit           Audit unused tools & disk hogs, then exit (no updates)
+  --only a,b        Update only these managers
+  --skip a,b        Update everything except these
+  --security-only   Run a full update, then highlight CVE-tagged changes
+  --macos           Also check macOS software updates (lists only — never installs)
+  --quiet, -q       Minimal stdout; pair with --report for cron
+  --no-color        Disable colored output
+  --version         Print version and exit
+  -h, --help        Show this help
+
+MANAGERS (names for --only / --skip)
+  brew  uv  npm  pipx  pip  cargo  rbenv  gh  vscode  claude
+  (pip user packages are skipped unless named explicitly in --only)
+
+NOTE ON --security-only
+  Package managers do not expose per-CVE upgrades — security fixes ship
+  bundled inside ordinary version bumps. This flag runs a normal update
+  and surfaces any CVE-tagged changes; it cannot apply "only" security
+  patches in isolation.
+EOF
+}
+
+# --- parse args -------------------------------------------------------------
+while (( $# )); do
+  case $1 in
+    --dry-run)        DRY_RUN=1 ;;
+    --report)         DO_REPORT=1 ;;
+    --audit)          DO_AUDIT=1 ;;
+    --security-only)  SECURITY_ONLY=1 ;;
+    --macos)          DO_MACOS=1 ;;
+    --quiet|-q)       QUIET=1 ;;
+    --no-color)       USE_COLOR=0 ;;
+    --only)           shift; ONLY=$1 ;;
+    --only=*)         ONLY=${1#--only=} ;;
+    --skip)           shift; SKIP=$1 ;;
+    --skip=*)         SKIP=${1#--skip=} ;;
+    --version)        print -r -- "tool-update $VERSION"; exit 0 ;;
+    -h|--help)        show_help; exit 0 ;;
+    *) print -u2 -r -- "tool-update: unknown option '$1' (try --help)"; exit 2 ;;
+  esac
+  shift
+done
+
+# --- load helpers + updaters ------------------------------------------------
+source $SRC_DIR/lib.zsh
+for f in $SRC_DIR/updaters/*.sh(N); do
+  source $f
+done
+setup_colors
+
+# --- audit-only path: no updates --------------------------------------------
+if (( DO_AUDIT )); then
+  python3 $SRC_DIR/audit.py
+  exit $?
+fi
+
+# --- run workspace ----------------------------------------------------------
+RUN_DIR=$(mktemp -d "${TMPDIR:-/tmp}/tool-update.XXXXXX")
+mkdir -p $RUN_DIR/logs
+RESULTS_FILE=$RUN_DIR/results.tsv
+: > $RESULTS_FILE
+trap 'rm -rf $RUN_DIR' EXIT INT TERM
+
+typeset -i SECONDS=0
+
+# --- updater registry (order matters) ---------------------------------------
+local -a REG_ID REG_GROUP
+REG_ID=(brew_formulas brew_cask brew_cleanup uv_tools uv_self npm pipx pip \
+        cargo rbenv gh vscode claude)
+REG_GROUP=(brew brew brew uv uv npm pipx pip cargo rbenv gh vscode claude)
+
+local -a only_list skip_list
+only_list=(${(s:,:)ONLY})
+skip_list=(${(s:,:)SKIP})
+
+# should_run <group> — apply --only / --skip and the pip-by-default rule
+should_run() {
+  local g=$1
+  if (( ${#only_list} )); then
+    (( ${only_list[(Ie)$g]} )) || return 1
+  elif [[ $g == pip ]]; then
+    return 1   # pip user packages are opt-in only
+  fi
+  if (( ${#skip_list} )); then
+    (( ${skip_list[(Ie)$g]} )) && return 1
+  fi
+  return 0
+}
+
+# --- header -----------------------------------------------------------------
+if (( ! QUIET )); then
+  print -r -- "${C_BOLD}🔧 Real Tool Updater${C_RESET} — $(date '+%Y-%m-%d %H:%M')"
+  (( DRY_RUN ))       && print -r -- "${C_DIM}   dry run — nothing will be changed${C_RESET}"
+  (( SECURITY_ONLY )) && print -r -- "${C_DIM}   security-only — full update; CVE changes flagged below${C_RESET}"
+  print
+fi
+
+# --- run updaters -----------------------------------------------------------
+local -i i
+for (( i = 1; i <= ${#REG_ID}; i++ )); do
+  should_run ${REG_GROUP[i]} || continue
+  upd_${REG_ID[i]}
+done
+
+# --- optional macOS check ---------------------------------------------------
+if (( DO_MACOS )); then
+  log=$(logfile_for macos)
+  listing=$(softwareupdate -l 2>&1)
+  print -r -- "$listing" >> $log
+  if print -r -- "$listing" | grep -qiE 'no new software|no updates'; then
+    result macos "macos updates" ok "already latest"
+  else
+    labels=$(print -r -- "$listing" | grep -E '^\s*\* ' | sed -E 's/^[[:space:]]*\* (Label: )?//')
+    n=$(nonempty_lines "$labels")
+    if (( DRY_RUN )); then
+      result macos "macos updates" dryrun "$n available (not applied)"
+    else
+      result macos "macos updates" warn "$n available — run 'softwareupdate -i -a' (may reboot)"
+    fi
+  fi
+fi
+
+elapsed=$(human_time $SECONDS)
+
+# --- security notes ---------------------------------------------------------
+sec=$(python3 $SRC_DIR/security.py $RUN_DIR 2>/dev/null)
+if [[ -n $sec && ! -z ${sec// /} ]]; then
+  (( QUIET )) || { print; print -r -- "🔐 Security notes:"; print -r -- "$sec" }
+fi
+
+# --- audit summary ----------------------------------------------------------
+if (( ! QUIET )); then
+  audit=$(python3 $SRC_DIR/audit.py --summary 2>/dev/null)
+  if [[ -n $audit && ! -z ${audit// /} ]]; then
+    print
+    print -r -- "📊 Audit suggestions (run 'tool-update --audit' for detail):"
+    print -r -- "$audit"
+  fi
+fi
+
+# --- report -----------------------------------------------------------------
+if (( DO_REPORT )); then
+  report_dir=$HOME/tool-update-reports
+  mkdir -p $report_dir
+  report_path=$report_dir/$(date +%F).md
+  if python3 $SRC_DIR/report.py "$RUN_DIR" "$report_path" \
+       "$(date '+%Y-%m-%d %H:%M')" "$elapsed" 2>/dev/null; then
+    (( QUIET )) || { print; print -r -- "📄 Report saved to $report_path" }
+  fi
+fi
+
+# --- footer -----------------------------------------------------------------
+typeset -i fails warns
+fails=$(grep -c $'\tfail\t' $RESULTS_FILE 2>/dev/null)
+warns=$(grep -c $'\twarn\t' $RESULTS_FILE 2>/dev/null)
+
+if (( QUIET )); then
+  :
+elif (( fails > 0 )); then
+  print
+  print -r -- "${C_RED}✗${C_RESET} Completed in $elapsed — $fails failed, $warns with warnings"
+elif (( warns > 0 )); then
+  print
+  print -r -- "${C_YELLOW}⚠${C_RESET} Completed in $elapsed — $warns with warnings"
+else
+  print
+  print -r -- "${C_GREEN}✓${C_RESET} Completed in $elapsed"
+fi
+
+(( fails > 0 )) && exit 1
+exit 0
