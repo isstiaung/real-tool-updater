@@ -1,5 +1,10 @@
 # pip-global.sh — pip --user packages
 # Skipped by default (see CLAUDE.md). Runs only when named in --only pip.
+#
+# Modern Homebrew/system Pythons are PEP-668 "externally managed": their
+# packages belong to the OS/brew, and pip refuses to alter them (or a
+# require-virtualenv policy blocks --user installs entirely). In that case
+# upgrading via pip is the wrong tool — skip with guidance rather than error.
 
 upd_pip() {
   local PIP=""
@@ -10,6 +15,16 @@ upd_pip() {
     return
   fi
   local log=$(logfile_for pip)
+
+  # Read-only probe: a --dry-run install surfaces externally-managed /
+  # require-virtualenv policies without changing anything.
+  local probe
+  probe=$($PIP install --user --dry-run pip 2>&1)
+  if print -r -- "$probe" | grep -qiE 'externally.managed|activated virtualenv|require.virtualenv'; then
+    print -r -- "$probe" >> $log
+    result pip "pip user" skip "externally-managed Python — upgrade via brew/pipx, not pip"
+    return
+  fi
 
   local outdated
   outdated=$($PIP list --user --outdated --format=freeze 2>>$log | sed -E 's/==.*//')

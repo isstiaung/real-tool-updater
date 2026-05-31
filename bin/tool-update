@@ -14,6 +14,17 @@ BIN_DIR=${SCRIPT:h}
 ROOT_DIR=${BIN_DIR:h}
 SRC_DIR=$ROOT_DIR/src
 
+# --- PATH for non-interactive / cron use ------------------------------------
+# Cron doesn't source ~/.zshrc, so user bin dirs go missing and tools like
+# `claude` (~/.local/bin) silently skip. Append the common ones — `typeset -U`
+# dedupes, and appending means an interactive shell's existing entries keep
+# priority, so we never override an active version-manager selection.
+typeset -U path
+for _d in $HOME/.local/bin /opt/homebrew/bin /usr/local/bin $HOME/.cargo/bin; do
+  [[ -d $_d ]] && path+=$_d
+done
+unset _d
+
 # --- defaults ---------------------------------------------------------------
 DRY_RUN=0
 QUIET=0
