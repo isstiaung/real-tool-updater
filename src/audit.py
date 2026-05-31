@@ -7,6 +7,12 @@ Modes:
 
 Heuristics, not certainties: "unused" is inferred from shell history, so
 review every suggested command before running it.
+
+To keep the signal honest, the brew check only flags a formula when it
+actually installs a command-line executable AND none of those commands
+appear in your history. Pure libraries (no binaries) are never flagged —
+you can't "use" them from a prompt — and a small set of tools known to be
+driven by editors/other tooling rather than typed by hand is excluded.
 """
 import os
 import re
@@ -17,9 +23,18 @@ import time
 from pathlib import Path
 
 DAYS = 90
-VSCODE_DAYS = 60
 HOG_MB = 500
 SUMMARY = "--summary" in sys.argv
+
+# Formulas whose binaries are invoked by other tools/editors, not typed by a
+# human — flagging them as "unused" is a false positive. (pipx, for instance,
+# is run by tool-update itself on every invocation.)
+KNOWN_INDIRECT = {
+    "pipx",
+    "rbenv-default-gems", "rbenv-gemset",
+    "black", "mypy", "python-lsp-server", "ruff-lsp",
+    "pkg-config", "pkgconf", "autoconf", "automake", "libtool",
+}
 
 
 def sh(*args: str, timeout: int = 90) -> str:
@@ -71,6 +86,28 @@ def brew_leaves() -> list:
     return [l.strip() for l in sh("brew", "leaves").splitlines() if l.strip()]
 
 
+def formula_binaries(prefix: str, formula: str) -> list:
+    """Command names a formula exposes (its bin/ + sbin/ executables).
+
+    Empty list ⇒ the formula is a library/headers-only and provides nothing
+    to invoke from a shell. Reads the opt/ symlink dir straight off disk, so
+    no per-formula `brew` call (40+ of those would be slow).
+    """
+    name = formula.split("/")[-1]  # drop any tap prefix (org/repo/name)
+    bins: list = []
+    for sub in ("bin", "sbin"):
+        d = Path(prefix) / "opt" / name / sub
+        if not d.is_dir():
+            continue
+        for f in d.iterdir():
+            try:
+                if f.is_file() and os.access(f, os.X_OK):
+                    bins.append(f.name)
+            except OSError:
+                pass
+    return bins
+
+
 def cellar_sizes() -> dict:
     prefix = sh("brew", "--prefix").strip()
     if not prefix:
@@ -103,17 +140,14 @@ def npm_globals() -> list:
 
 
 def vscode_extensions() -> list:
-    """(extension_dir_name, mtime) for each installed extension."""
+    """Installed extension directory names."""
     ext_dir = Path.home() / ".vscode" / "extensions"
-    found: list = []
-    if ext_dir.is_dir():
-        for sub in ext_dir.iterdir():
-            if sub.is_dir() and not sub.name.startswith("."):
-                try:
-                    found.append((sub.name, sub.stat().st_mtime))
-                except OSError:
-                    pass
-    return found
+    if not ext_dir.is_dir():
+        return []
+    return [
+        sub.name for sub in ext_dir.iterdir()
+        if sub.is_dir() and not sub.name.startswith(".")
+    ]
 
 
 def main() -> int:
@@ -122,17 +156,36 @@ def main() -> int:
     full: list = []
 
     if have("brew"):
-        leaves = brew_leaves()
-        unused = sorted(
-            f for f in leaves
-            if f not in invoked and f.split("@")[0] not in invoked
-        )
+        prefix = sh("brew", "--prefix").strip()
+        libs_skipped = 0
+        unused: list = []  # (formula, [command names])
+        for f in brew_leaves():
+            name_root = f.split("/")[-1].split("@")[0]
+            if name_root in KNOWN_INDIRECT:
+                continue
+            bins = formula_binaries(prefix, f)
+            if not bins:
+                libs_skipped += 1            # library — nothing to "use"
+                continue
+            # Used if the formula name or ANY command it provides is in history.
+            if name_root in invoked or any(b in invoked for b in bins):
+                continue
+            # Display order: the command matching the formula name first (the
+            # recognizable one), then the rest — so we don't lead with obscure
+            # helper scripts like check_arm_indent.sh.
+            lead = [b for b in sorted(bins) if b == name_root or b.startswith(name_root)]
+            rest = [b for b in sorted(bins) if b not in lead]
+            unused.append((f, lead + rest))
+        unused.sort()
+
         if unused:
-            summary.append(f"{len(unused)} brew formulas not used in {DAYS}+ days")
-            full.append(f"## brew — {len(unused)} formula(s) unused for {DAYS}+ days")
-            full.append("   (top-level formulas only; based on shell history)")
-            for f in unused:
-                full.append(f"   brew uninstall {f}")
+            summary.append(f"{len(unused)} brew CLIs not run in {DAYS}+ days")
+            full.append(f"## brew — {len(unused)} command-line formula(s) unused for {DAYS}+ days")
+            full.append(f"   (provides a binary you haven't run; {libs_skipped} "
+                        "libraries skipped as un-auditable)")
+            for f, bins in unused:
+                cmds = ", ".join(bins[:4]) + (" …" if len(bins) > 4 else "")
+                full.append(f"   brew uninstall {f:<28} # commands: {cmds}")
 
         if not SUMMARY:
             hogs = sorted(
@@ -158,23 +211,16 @@ def main() -> int:
             for p in unused:
                 full.append(f"   npm uninstall -g {p}")
 
-    exts = vscode_extensions()
-    if exts:
-        cutoff = time.time() - VSCODE_DAYS * 86400
-        stale = sorted(name for name, mtime in exts if mtime < cutoff)
-        if stale:
-            summary.append(
-                f"{len(stale)} vscode extensions not updated in {VSCODE_DAYS}+ days"
-            )
+    # VS Code intentionally omitted: it exposes no per-extension usage signal,
+    # and "extension folder mtime" only tracks updates, not use — so any
+    # staleness guess is noise. We report the count in full mode and stop there.
+    if not SUMMARY:
+        n_exts = len(vscode_extensions())
+        if n_exts:
             full.append("")
-            full.append(f"## vscode extensions — {len(stale)} possibly stale")
-            full.append(
-                "   (heuristic: extension folder untouched for "
-                f"{VSCODE_DAYS}+ days; VS Code exposes no usage logs)"
-            )
-            for name in stale:
-                ext_id = name.rsplit("-", 1)[0]
-                full.append(f"   code --uninstall-extension {ext_id}")
+            full.append(f"## vscode — {n_exts} extension(s) installed")
+            full.append("   (VS Code provides no usage data, so none are flagged; "
+                        "prune by hand in the Extensions panel)")
 
     if SUMMARY:
         for line in summary:
