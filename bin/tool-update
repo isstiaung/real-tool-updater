@@ -94,15 +94,17 @@ if (( DO_AUDIT )); then
 fi
 
 # --- run workspace ----------------------------------------------------------
-RUN_DIR=$(mktemp -d "${TMPDIR:-/tmp}/tool-update.XXXXXX")
+# Logs persist at a stable path (not a temp dir) so "see log" stays readable
+# after the run. Each run wipes and replaces the previous run's logs.
+STATE_DIR=${XDG_STATE_HOME:-$HOME/.local/state}/tool-update
+RUN_DIR=$STATE_DIR/last-run
+rm -rf $RUN_DIR
 mkdir -p $RUN_DIR/logs
 RESULTS_FILE=$RUN_DIR/results.tsv
 : > $RESULTS_FILE
-# Clean up on EXIT. On Ctrl-C / TERM, print a notice and exit (130) so the
-# EXIT trap removes RUN_DIR exactly once — never keep running updaters against
-# a deleted work dir.
-trap 'rm -rf $RUN_DIR' EXIT
-trap '(( QUIET )) || print -u2 -r -- "\n${C_YELLOW}⚠${C_RESET} interrupted — stopping."; exit 130' INT TERM
+# On Ctrl-C / TERM, print a notice and exit. Logs are kept on purpose — an
+# interrupted run is exactly when you want to inspect what happened.
+trap '(( QUIET )) || print -u2 -r -- "\n${C_YELLOW}⚠${C_RESET} interrupted — stopping. Logs: $RUN_DIR/logs/"; exit 130' INT TERM
 
 typeset -i SECONDS=0
 
@@ -208,6 +210,11 @@ elif (( warns > 0 )); then
 else
   print
   print -r -- "${C_GREEN}✓${C_RESET} Completed in $elapsed"
+fi
+
+# Point at the logs whenever something needs a closer look.
+if (( ! QUIET )) && (( fails > 0 || warns > 0 )); then
+  print -r -- "${C_DIM}  Logs: $RUN_DIR/logs/  (e.g. cat $RUN_DIR/logs/rbenv.log)${C_RESET}"
 fi
 
 (( fails > 0 )) && exit 1
