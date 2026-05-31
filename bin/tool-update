@@ -98,7 +98,11 @@ RUN_DIR=$(mktemp -d "${TMPDIR:-/tmp}/tool-update.XXXXXX")
 mkdir -p $RUN_DIR/logs
 RESULTS_FILE=$RUN_DIR/results.tsv
 : > $RESULTS_FILE
-trap 'rm -rf $RUN_DIR' EXIT INT TERM
+# Clean up on EXIT. On Ctrl-C / TERM, print a notice and exit (130) so the
+# EXIT trap removes RUN_DIR exactly once — never keep running updaters against
+# a deleted work dir.
+trap 'rm -rf $RUN_DIR' EXIT
+trap '(( QUIET )) || print -u2 -r -- "\n${C_YELLOW}⚠${C_RESET} interrupted — stopping."; exit 130' INT TERM
 
 typeset -i SECONDS=0
 

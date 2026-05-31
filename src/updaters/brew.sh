@@ -4,6 +4,9 @@ upd_brew_formulas() {
   have brew || { result brew_formulas "brew formulas" skip "not installed"; return }
   local log=$(logfile_for brew_formulas)
 
+  # `brew update` is a silent git fetch that can take 30-60s. Without a hint
+  # the whole tool looks frozen on its very first step.
+  (( QUIET )) || print -r -- "${C_DIM}  refreshing Homebrew database (~30s, first run only)…${C_RESET}"
   brew update >>$log 2>&1
 
   local outdated
