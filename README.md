@@ -1,5 +1,8 @@
 # The Real Tool Updater
 
+[![CI](https://github.com/isstiaung/real-tool-updater/actions/workflows/ci.yml/badge.svg)](https://github.com/isstiaung/real-tool-updater/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 One command to update every package manager on your Mac — brew, uv, npm,
 pipx, cargo, rbenv gems, gh extensions, VS Code, Claude Code — then surface
 what changed, flag CVE-tagged updates, and audit tools you no longer use.
