@@ -1,0 +1,86 @@
+#!/usr/bin/env zsh
+#
+# run-tests — the whole suite. No arguments, no setup, no dependencies:
+#
+#   ./tests/run-tests
+#
+# Runs syntax checks, the zsh unit/integration suites, and the Python tests.
+# Every suite is hermetic — fake package managers on PATH and a throwaway
+# $HOME — so this is safe to run on your own Mac. Exits non-zero if anything
+# fails, which is also what CI keys off.
+
+emulate -L zsh
+setopt no_nomatch
+
+TEST_DIR=${0:A:h}
+ROOT=${TEST_DIR:h}
+
+if [[ -t 1 ]]; then
+  G=$'\e[32m'; R=$'\e[31m'; B=$'\e[1m'; D=$'\e[2m'; N=$'\e[0m'
+else
+  G=""; R=""; B=""; D=""; N=""
+fi
+
+typeset -i failed=0
+
+section() { print; print -r -- "${B}▸ $1${N}" }
+
+# --- 1. syntax ---------------------------------------------------------------
+section "Syntax"
+typeset -i syntax_errors=0
+for f in $ROOT/bin/tool-update $ROOT/src/lib.zsh $ROOT/src/updaters/*.sh(N) \
+         $TEST_DIR/*.zsh(N) $TEST_DIR/run-tests; do
+  if ! zsh -n $f 2>/dev/null; then
+    print -r -- "  ${R}✗${N} ${f#$ROOT/}"
+    (( syntax_errors++ ))
+  fi
+done
+if (( syntax_errors )); then
+  (( failed++ ))
+else
+  print -r -- "  ${G}✓${N} all zsh sources parse"
+fi
+
+if ! python3 -m py_compile $ROOT/src/*.py 2>/dev/null; then
+  print -r -- "  ${R}✗${N} python sources failed to compile"
+  (( failed++ ))
+else
+  print -r -- "  ${G}✓${N} all python sources compile"
+fi
+
+# The fakes must stay executable or the CLI suite silently tests nothing.
+typeset -i not_exec=0
+for f in $TEST_DIR/fakes/*(N); do
+  [[ -x $f ]] || { print -r -- "  ${R}✗${N} not executable: ${f#$ROOT/}"; (( not_exec++ )) }
+done
+if (( not_exec )); then
+  (( failed++ ))
+else
+  print -r -- "  ${G}✓${N} test fakes are executable"
+fi
+
+# --- 2. zsh suites -----------------------------------------------------------
+for suite_file in $TEST_DIR/*_test.zsh(N); do
+  section "${${suite_file:t}%.zsh}"
+  if zsh $suite_file; then :; else (( failed++ )); fi
+done
+
+# --- 3. python suite ---------------------------------------------------------
+section "python_test"
+py_out=$(python3 $TEST_DIR/python_test.py 2>&1)
+py_rc=$?
+if (( py_rc == 0 )); then
+  print -r -- "  ${G}✓${N} $(print -r -- "$py_out" | grep -E '^Ran [0-9]+ test')"
+else
+  print -r -- "$py_out"
+  (( failed++ ))
+fi
+
+# --- verdict -----------------------------------------------------------------
+print
+if (( failed )); then
+  print -r -- "${R}${B}✗ $failed suite(s) failed${N}"
+  exit 1
+fi
+print -r -- "${G}${B}✓ all suites passed${N}"
+exit 0

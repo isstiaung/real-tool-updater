@@ -1,0 +1,8 @@
+#!/bin/sh
+echo "cargo $*" >> "$CALLS_LOG"
+case "$*" in
+  "install-update -l") printf 'Package  Installed  Latest  Needs update\nripgrep  14.0.0     14.1.0  Yes\n' ;;
+  "install-update -a") echo "    Updating ripgrep" ;;
+  *) exit 0 ;;
+esac
+exit 0

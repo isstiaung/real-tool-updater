@@ -1,0 +1,7 @@
+#!/bin/sh
+echo "code $*" >> "$CALLS_LOG"
+case "$*" in
+  "--list-extensions") printf 'ms-python.python\nrust-lang.rust-analyzer\n' ;;
+  *) exit 0 ;;
+esac
+exit 0

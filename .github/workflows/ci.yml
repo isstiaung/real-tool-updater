@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # macOS only by design — the tool targets macOS and is written in zsh.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show environment
+        run: |
+          zsh --version
+          python3 --version
+
+      - name: Run the test suite
+        run: ./tests/run-tests
+
+      # The suite is hermetic (fake package managers, throwaway $HOME), so it
+      # never proves the entrypoint survives contact with a real machine.
+      # A --dry-run against the runner's actual Homebrew does, and mutates
+      # nothing.
+      - name: Smoke test against real tooling (dry run)
+        run: |
+          ./bin/tool-update --version
+          ./bin/tool-update --help
+          ./bin/tool-update --dry-run --skip pip
+          ./bin/tool-update --audit

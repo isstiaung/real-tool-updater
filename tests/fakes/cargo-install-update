@@ -1,0 +1,4 @@
+#!/bin/sh
+# Presence-only: cargo.sh probes for this to decide whether cargo-update exists.
+echo "cargo-install-update $*" >> "$CALLS_LOG"
+exit 0

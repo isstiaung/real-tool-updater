@@ -1,0 +1,8 @@
+#!/bin/sh
+echo "gh $*" >> "$CALLS_LOG"
+case "$*" in
+  "extension list")         printf 'gh copilot\tgithub/gh-copilot\tv1.0.0\n' ;;
+  "extension upgrade --all") echo "[gh-copilot]: upgraded from v1.0.0 to v1.1.0" ;;
+  *) exit 0 ;;
+esac
+exit 0

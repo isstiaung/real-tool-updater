@@ -1,0 +1,8 @@
+#!/bin/sh
+echo "pipx $*" >> "$CALLS_LOG"
+case "$*" in
+  "list --short") printf 'httpie 3.2.2\n' ;;
+  "upgrade-all")  echo "upgraded package httpie from 3.2.2 to 3.2.3" ;;
+  *) exit 0 ;;
+esac
+exit 0

@@ -1,0 +1,9 @@
+#!/bin/sh
+echo "uv $*" >> "$CALLS_LOG"
+case "$*" in
+  "tool list")          printf 'ruff v0.5.0\nblack v24.1.0\n' ;;
+  "tool upgrade --all") echo "Updated ruff v0.5.0 -> v0.6.0" ;;
+  "self update")        echo "You're on the latest version of uv (v0.5.11)" ;;
+  *) exit 0 ;;
+esac
+exit 0

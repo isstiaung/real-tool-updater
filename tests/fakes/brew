@@ -1,0 +1,19 @@
+#!/bin/sh
+# Fake Homebrew. Records every invocation to $CALLS_LOG, emits canned output.
+# FAKE_BREW_FAIL=1 makes `upgrade --formula` fail, to exercise fail-soft.
+echo "brew $*" >> "$CALLS_LOG"
+case "$*" in
+  "update") exit 0 ;;
+  "outdated --formula --quiet") printf 'ffmpeg\nripgrep\nnode\n' ;;
+  "outdated --cask --quiet")    printf 'iterm2\n' ;;
+  "upgrade --formula")
+      if [ -n "$FAKE_BREW_FAIL" ]; then echo "Error: ffmpeg failed to upgrade" >&2; exit 1; fi
+      echo "==> Upgrading ffmpeg 7.1 -> 7.2 (addresses CVE-2026-1234)" ;;
+  "upgrade --cask") echo "==> Upgrading iterm2" ;;
+  "cleanup -s")  echo "==> This operation has freed approximately 412MB of disk space." ;;
+  "cleanup -ns") echo "Would remove: ~/Library/Caches/Homebrew/ffmpeg--7.1.tar.xz" ;;
+  "--prefix")    echo "${FAKE_BREW_PREFIX:-/nonexistent/fake-brew}" ;;
+  "leaves")      [ -n "$FAKE_BREW_LEAVES" ] && printf '%s\n' $FAKE_BREW_LEAVES ;;
+  *) exit 0 ;;
+esac
+exit 0

@@ -1,0 +1,7 @@
+#!/bin/sh
+echo "softwareupdate $*" >> "$CALLS_LOG"
+case "$*" in
+  "-l") printf 'Software Update Tool\n\nFinding available software\n* Label: macOS Sequoia 15.6-24G84\n\tTitle: macOS Sequoia\n' ;;
+  *) exit 0 ;;
+esac
+exit 0

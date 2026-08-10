@@ -1,0 +1,8 @@
+#!/bin/sh
+echo "claude $*" >> "$CALLS_LOG"
+case "$*" in
+  "--version") echo "1.2.3 (Claude Code)" ;;
+  "update")    echo "Claude Code is already up to date (1.2.3)" ;;
+  *) exit 0 ;;
+esac
+exit 0

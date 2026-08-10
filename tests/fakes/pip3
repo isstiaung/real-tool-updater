@@ -1,0 +1,12 @@
+#!/bin/sh
+echo "pip3 $*" >> "$CALLS_LOG"
+case "$*" in
+  "install --user --dry-run pip")
+      if [ -n "$FAKE_PIP_MANAGED" ]; then
+        echo "error: externally-managed-environment" >&2; exit 1
+      fi
+      echo "Would install pip-24.0" ;;
+  "list --user --outdated --format=freeze") printf 'requests==2.31.0\n' ;;
+  *) exit 0 ;;
+esac
+exit 0
