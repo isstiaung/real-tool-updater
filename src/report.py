@@ -24,10 +24,11 @@ def read_results(run_dir: str) -> list:
     path = os.path.join(run_dir, "results.tsv")
     if not os.path.exists(path):
         return rows
-    for line in open(path, errors="ignore"):
-        parts = line.rstrip("\n").split("\t")
-        if len(parts) >= 4:
-            rows.append(parts[:4])
+    with open(path, errors="ignore") as fh:
+        for line in fh:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) >= 4:
+                rows.append(parts[:4])
     return rows
 
 
@@ -60,7 +61,8 @@ def main() -> int:
     sec: list = []
     for log in logs:
         try:
-            text = open(log, errors="ignore").read()
+            with open(log, errors="ignore") as fh:
+                text = fh.read()
         except OSError:
             continue
         cves = sorted(set(m.upper() for m in CVE.findall(text)))
@@ -78,7 +80,8 @@ def main() -> int:
     for log in logs:
         name = os.path.basename(log)[:-4]
         try:
-            text = open(log, errors="ignore").read().strip()
+            with open(log, errors="ignore") as fh:
+                text = fh.read().strip()
         except OSError:
             continue
         if not text:

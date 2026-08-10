@@ -20,7 +20,8 @@ def main() -> int:
     for log in sorted(glob.glob(os.path.join(run_dir, "logs", "*.log"))):
         name = os.path.basename(log)[:-4]
         try:
-            text = open(log, errors="ignore").read()
+            with open(log, errors="ignore") as fh:
+                text = fh.read()
         except OSError:
             continue
         cves = sorted(set(m.upper() for m in CVE.findall(text)))

@@ -109,8 +109,8 @@ fi
 # after the run. Each run wipes and replaces the previous run's logs.
 STATE_DIR=${XDG_STATE_HOME:-$HOME/.local/state}/tool-update
 RUN_DIR=$STATE_DIR/last-run
-rm -rf $RUN_DIR
-mkdir -p $RUN_DIR/logs
+rm -rf "$RUN_DIR"
+mkdir -p "$RUN_DIR/logs"
 RESULTS_FILE=$RUN_DIR/results.tsv
 : > $RESULTS_FILE
 # On Ctrl-C / TERM, print a notice and exit. Logs are kept on purpose — an
