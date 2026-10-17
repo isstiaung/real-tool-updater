@@ -1,6 +1,6 @@
 # lib.zsh — shared helpers, sourced by bin/tool-update
 # zsh only (macOS). Provides: setup_colors, have, nonempty_lines,
-# short_list, logfile_for, result, human_time.
+# short_list, upgrade_detail, logfile_for, result, human_time.
 
 # Globals expected from the main script:
 #   USE_COLOR QUIET RUN_DIR RESULTS_FILE DRY_RUN
@@ -44,6 +44,22 @@ short_list() {
   print -r -- $out
 }
 
+# upgrade_detail <before> <after> — summarise an upgrade from the outdated
+# lists taken before and after it: "N updated (a, b)", plus "; M held back (c)"
+# for anything still outdated (pinned, or skipped by the manager). Trusting the
+# pre-upgrade list alone would call a pinned package "updated" on every run.
+upgrade_detail() {
+  local -a before after upgraded held
+  before=(${(f)1}); before=(${before:#})
+  after=(${(f)2});  after=(${after:#})
+  upgraded=(${before:|after})
+  held=(${before:*after})
+  local out="nothing upgraded"
+  (( ${#upgraded} )) && out="${#upgraded} updated ($(short_list "${(F)upgraded}"))"
+  (( ${#held} )) && out+="; ${#held} held back ($(short_list "${(F)held}"))"
+  print -r -- $out
+}
+
 # logfile_for <id> — path to that updater's log
 logfile_for() { print -r -- "$RUN_DIR/logs/$1.log" }
 
@@ -59,7 +75,11 @@ human_time() {
 
 # result <id> <label> <status> <detail>
 #   status: ok | warn | skip | fail | dryrun
-# Prints a formatted line (unless quiet) and records a TSV row for the report.
+#   fail = the updater errored (the run continues, then exits 1);
+#   warn = needs your attention but nothing broke (e.g. macOS updates pending).
+# Prints a formatted line and records a TSV row for the report. --quiet still
+# prints warn/fail lines: cron mails any output, so a silent run means "nothing
+# needs you" and a problem always reaches the inbox.
 result() {
   local id=$1 label=$2 state=$3 detail=$4
   local icon color
@@ -71,7 +91,7 @@ result() {
     dryrun) icon="○"; color=$C_BLUE ;;
     *)      icon="?"; color="" ;;
   esac
-  if (( ! QUIET )); then
+  if (( ! QUIET )) || [[ $state == (warn|fail) ]]; then
     local line="  ${label} "
     while (( ${#line} < 24 )); do line+="."; done
     print -r -- "${line} ${color}${icon}${C_RESET} ${detail}"

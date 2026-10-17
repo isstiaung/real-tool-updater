@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Build the markdown report for a tool-update run.
 
-Usage: report.py <run_dir> <output_path> <date_label> <elapsed_label>
+Usage: report.py <run_dir> <output_path> <date_label> <elapsed_label> [--dry-run]
 """
 import glob
 import os
-import re
 import sys
 
-CVE = re.compile(r"CVE-\d{4}-\d{4,7}", re.IGNORECASE)
+# The sibling security.py owns CVE detection; import it by path so this works
+# whether run as a script or loaded by the tests.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from security import scan  # noqa: E402
+
 ICONS = {
     "ok": "✅",
     "warn": "⚠️",
@@ -34,16 +37,21 @@ def read_results(run_dir: str) -> list:
 
 def main() -> int:
     if len(sys.argv) < 5:
-        print("usage: report.py <run_dir> <output> <date> <elapsed>", file=sys.stderr)
+        print("usage: report.py <run_dir> <output> <date> <elapsed> [--dry-run]",
+              file=sys.stderr)
         return 2
     run_dir, output, date_label, elapsed = sys.argv[1:5]
+    dry_run = "--dry-run" in sys.argv[5:]
 
     rows = read_results(run_dir)
     logs = sorted(glob.glob(os.path.join(run_dir, "logs", "*.log")))
 
     out: list = []
-    out.append(f"# Tool Update Report — {date_label}")
+    out.append(f"# Tool Update Report — {date_label}" + (" (dry run)" if dry_run else ""))
     out.append("")
+    if dry_run:
+        out.append("_Dry run — nothing was changed; statuses show what would update._")
+        out.append("")
     out.append(f"_Run completed in {elapsed}._")
     out.append("")
 
@@ -58,17 +66,7 @@ def main() -> int:
 
     out.append("## Security notes")
     out.append("")
-    sec: list = []
-    for log in logs:
-        try:
-            with open(log, errors="ignore") as fh:
-                text = fh.read()
-        except OSError:
-            continue
-        cves = sorted(set(m.upper() for m in CVE.findall(text)))
-        if cves:
-            name = os.path.basename(log)[:-4]
-            sec.append(f"- **{name}**: {', '.join(cves)}")
+    sec = [f"- **{name}**: {', '.join(cves)}" for name, cves in scan(run_dir)]
     if sec:
         out.extend(sec)
     else:

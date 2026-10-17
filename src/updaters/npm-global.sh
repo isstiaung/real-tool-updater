@@ -6,18 +6,31 @@
 # explicitly rather than trusting whatever `npm` is on PATH (which in cron
 # silently falls back to a different node, e.g. Homebrew's).
 
-# _npm_bin — echo the npm to use, or nothing if none is resolvable
+# _npm_bin — echo the absolute path of the npm to use, or nothing
 _npm_bin() {
-  local default ver bin
+  local default d
+  local -a found
   if [[ -r $HOME/.nvm/alias/default ]]; then
     default=$(<$HOME/.nvm/alias/default)
-    # Only resolve plain versions (v22.19.0); named aliases (lts/*) fall through.
-    if [[ $default == v[0-9]* ]]; then
-      bin=$HOME/.nvm/versions/node/$default/bin/npm
-      [[ -x $bin ]] && { print -r -- $bin; return }
-    fi
+    default=${default#v}
+    # `nvm alias default 22` stores just "22", so partial versions resolve to
+    # the highest installed match (v22.10.1 beats v22.3.0). node/stable mean
+    # "newest installed"; other named aliases (lts/*) fall through to PATH.
+    case $default in
+      node|stable) found=($HOME/.nvm/versions/node/v*(N/nOn)) ;;
+      [0-9]*)      found=($HOME/.nvm/versions/node/v$default(N/)
+                          $HOME/.nvm/versions/node/v$default.*(N/nOn)) ;;
+    esac
+    for d in $found; do
+      [[ -x $d/bin/npm ]] && { print -r -- $d/bin/npm; return }
+    done
   fi
-  have npm && print -r -- npm
+  have npm && print -r -- $commands[npm]
+}
+
+# _npm_outdated <npm> <log> — names of outdated global packages
+_npm_outdated() {
+  $1 outdated -g --parseable 2>>$2 | awk -F: '{print $2}' | sed -E 's/@[^@]+$//'
 }
 
 upd_npm() {
@@ -26,9 +39,13 @@ upd_npm() {
   local log=$(logfile_for npm)
   print -r -- "using npm: $NPM" >> $log
 
-  local outdated names
-  outdated=$($NPM outdated -g --parseable 2>>$log)
-  names=$(print -r -- "$outdated" | awk -F: '{print $2}' | sed -E 's/@[^@]+$//')
+  # npm is `#!/usr/bin/env node`, so it runs under whichever node PATH finds
+  # first — in cron, Homebrew's — and then reads and updates *that* node's
+  # globals. Putting npm's own directory first keeps it on its own node.
+  local -x PATH=${NPM:h}:$PATH
+
+  local names
+  names=$(_npm_outdated $NPM $log)
   local n=$(nonempty_lines "$names")
 
   if (( n == 0 )); then
@@ -42,8 +59,8 @@ upd_npm() {
   fi
 
   if $NPM update -g >>$log 2>&1; then
-    result npm "npm globals" ok "$n updated ($(short_list "$names"))"
+    result npm "npm globals" ok "$(upgrade_detail "$names" "$(_npm_outdated $NPM $log)")"
   else
-    result npm "npm globals" warn "$n attempted, some errors — see log"
+    result npm "npm globals" fail "$n attempted, some errors — see log"
   fi
 }

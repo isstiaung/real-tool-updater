@@ -47,7 +47,7 @@ upd_pip() {
   done <<< "$outdated"
 
   if (( failed )); then
-    result pip "pip user" warn "$n attempted, some errors — see log"
+    result pip "pip user" fail "$n attempted, some errors — see log"
   else
     result pip "pip user" ok "$n updated ($(short_list "$outdated"))"
   fi

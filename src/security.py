@@ -4,6 +4,8 @@
 Prints one terminal-ready line per updater that mentioned a CVE.
 Most package-manager output never names CVEs, so silence is the
 common (and correct) case. Usage: security.py <run_dir>
+
+report.py imports scan() so the terminal and the report never disagree.
 """
 import glob
 import os
@@ -13,12 +15,10 @@ import sys
 CVE = re.compile(r"CVE-\d{4}-\d{4,7}", re.IGNORECASE)
 
 
-def main() -> int:
-    if len(sys.argv) < 2:
-        return 0
-    run_dir = sys.argv[1]
+def scan(run_dir: str) -> list:
+    """(updater id, sorted CVE ids) for every log in run_dir that names one."""
+    found: list = []
     for log in sorted(glob.glob(os.path.join(run_dir, "logs", "*.log"))):
-        name = os.path.basename(log)[:-4]
         try:
             with open(log, errors="ignore") as fh:
                 text = fh.read()
@@ -26,7 +26,15 @@ def main() -> int:
             continue
         cves = sorted(set(m.upper() for m in CVE.findall(text)))
         if cves:
-            print(f"  - {name}: {', '.join(cves)} — referenced in this update")
+            found.append((os.path.basename(log)[:-4], cves))
+    return found
+
+
+def main() -> int:
+    if len(sys.argv) < 2:
+        return 0
+    for name, cves in scan(sys.argv[1]):
+        print(f"  - {name}: {', '.join(cves)} — referenced in this update")
     return 0
 
 

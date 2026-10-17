@@ -1,7 +1,10 @@
 #!/bin/sh
 echo "npm $*" >> "$CALLS_LOG"
 case "$*" in
-  "outdated -g --parseable") printf '/opt/n/lib/node_modules/typescript:typescript@5.4.0:typescript@5.3.0:typescript@5.4.0\n' ;;
+  "outdated -g --parseable")
+      # Current once this run has updated.
+      grep -qx 'npm update -g' "$CALLS_LOG" && exit 0
+      printf '/opt/n/lib/node_modules/typescript:typescript@5.4.0:typescript@5.3.0:typescript@5.4.0\n' ;;
   "update -g")               echo "changed 1 package" ;;
   "ls -g --depth=0 --parseable") exit 0 ;;
   *) exit 0 ;;

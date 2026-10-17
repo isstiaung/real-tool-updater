@@ -1,7 +1,13 @@
 #!/bin/sh
+# FAKE_CODE_OLD=1 simulates a VS Code older than 1.86 (no --update-extensions).
 echo "code $*" >> "$CALLS_LOG"
 case "$*" in
   "--list-extensions") printf 'ms-python.python\nrust-lang.rust-analyzer\n' ;;
+  "--help")
+      echo "  --list-extensions    List the installed extensions."
+      [ -z "$FAKE_CODE_OLD" ] && echo "  --update-extensions  Update the installed extensions." ;;
+  "--update-extensions")
+      printf "Updating extensions: rust-lang.rust-analyzer\nExtension 'rust-lang.rust-analyzer' v0.4.2 was successfully updated.\n" ;;
   *) exit 0 ;;
 esac
 exit 0

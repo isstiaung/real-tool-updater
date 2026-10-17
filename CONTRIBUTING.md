@@ -51,7 +51,9 @@ runner's genuine Homebrew to catch anything the fakes paper over.
    users type in `--only` / `--skip`; several entries may share a group, the way
    the three brew steps all answer to `brew`.
 3. Add the group name to the `MANAGERS` line in `show_help`.
-4. Add a fake to `tests/fakes/` and cover it in `tests/cli_test.zsh`.
+4. Add a fake to `tests/fakes/` and cover it in `tests/cli_test.zsh`. Make the
+   fake print what the real tool prints (paste captured output) — a fake
+   shaped to fit your parser will pass while the parser is wrong.
 
 Every updater must:
 
@@ -60,8 +62,15 @@ Every updater must:
   A missing manager is not a warning — most users won't have most of them.
 - **Honor `DRY_RUN`.** Read-only probes are fine; nothing may mutate. The test
   suite asserts this per manager, and it's the promise the tool is built on.
-- **Never fail the run.** Catch the error, call `result ... warn "…see log"`,
-  and return. One broken manager must not stop the other twelve.
+- **Never abort the run.** On error, call `result ... fail "…see log"` and
+  return. One broken manager must not stop the other twelve; the run carries
+  on and exits 1 at the end. `warn` is for "needs attention, nothing broke".
+- **Decide success from the exit code, then re-check.** Never infer success
+  from the absence of an error string, and report "N updated" from the
+  outdated list *after* the upgrade (`upgrade_detail before after`), not the
+  one before — a pinned package would otherwise be "updated" every run.
+- **Don't read stdin.** Updaters already run with stdin closed, because a
+  prompt into a log file hangs invisibly; prefer non-interactive flags.
 - **Write raw output to its log** via `logfile_for <id>`, and report one
   human-sized line via `result`.
 - **Never uninstall, pin, or reboot.** `--audit` only ever *prints* suggested

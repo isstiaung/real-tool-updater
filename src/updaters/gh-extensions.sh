@@ -18,19 +18,22 @@ upd_gh() {
     return
   fi
 
-  local out
-  out=$(gh extension upgrade --all 2>&1)
+  local out rc
+  out=$(gh extension upgrade --all 2>&1); rc=$?
   print -r -- "$out" >> $log
 
+  # gh prints one "[name]: …" line per extension — "upgraded from v1 to v2",
+  # "already up to date", or an error. Only the upgraded lines count; any one
+  # extension being current says nothing about the others.
   local upg
-  upg=$(print -r -- "$out" | grep -oiE 'gh-[A-Za-z0-9_-]+' | sort -u)
+  upg=$(print -r -- "$out" | sed -nE 's/^\[([^]]+)\]: upgraded from.*/\1/p' | sort -u)
   local u=$(nonempty_lines "$upg")
 
-  if print -r -- "$out" | grep -qiE 'no installed extensions|already up.?to.?date|no updates'; then
-    result gh "gh extensions" ok "already latest"
+  if (( rc != 0 )); then
+    result gh "gh extensions" fail "some extensions failed to upgrade — see log"
   elif (( u > 0 )); then
     result gh "gh extensions" ok "$u updated ($(short_list "$upg"))"
   else
-    result gh "gh extensions" ok "checked $n extension(s)"
+    result gh "gh extensions" ok "already latest"
   fi
 }

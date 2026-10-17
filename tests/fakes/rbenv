@@ -1,11 +1,24 @@
 #!/bin/sh
+# FAKE_RBENV_VERSION=x  rbenv's global Ruby (default 3.3.0; "system" to test skipping)
+# FAKE_RBENV_LOCAL=x    a .ruby-version in the current directory
+# FAKE_RBENV_CURRENT=1  no outdated gems
+# FAKE_GEM_PROMPT=1     `gem update` asks a [yN] question and records what it read
 echo "rbenv $*" >> "$CALLS_LOG"
 case "$*" in
-  "version-name")     echo "${FAKE_RBENV_VERSION:-3.3.0}" ;;
+  "global")       echo "${FAKE_RBENV_VERSION:-3.3.0}" ;;
+  # Real rbenv precedence: RBENV_VERSION, then .ruby-version, then global.
+  "version-name") echo "${RBENV_VERSION:-${FAKE_RBENV_LOCAL:-${FAKE_RBENV_VERSION:-3.3.0}}}" ;;
   "exec gem outdated")
       [ -n "$FAKE_RBENV_CURRENT" ] && exit 0
+      grep -qx 'rbenv exec gem update' "$CALLS_LOG" && exit 0
       printf 'rubocop (1.60.0 < 1.61.0)\n' ;;
-  "exec gem update")   echo "Gems updated: rubocop" ;;
+  "exec gem update")
+      if [ -n "$FAKE_GEM_PROMPT" ]; then
+        printf 'rake'"'"'s executable "rake" conflicts with rake\nOverwrite the executable? [yN]  '
+        if read -r ans; then echo "gem prompt: read '$ans'" >> "$CALLS_LOG"
+        else echo "gem prompt: no stdin" >> "$CALLS_LOG"; fi
+      fi
+      echo "Gems updated: rubocop" ;;
   "rehash")            exit 0 ;;
   *) exit 0 ;;
 esac

@@ -1,8 +1,13 @@
 #!/bin/sh
+# FAKE_CLAUDE_FAIL=1 makes `claude update` error out.
 echo "claude $*" >> "$CALLS_LOG"
 case "$*" in
   "--version") echo "1.2.3 (Claude Code)" ;;
-  "update")    echo "Claude Code is already up to date (1.2.3)" ;;
+  "update")
+      if [ -n "$FAKE_CLAUDE_FAIL" ]; then
+        echo "Error: failed to fetch latest version (ENOTFOUND)" >&2; exit 1
+      fi
+      echo "Claude Code is already up to date (1.2.3)" ;;
   *) exit 0 ;;
 esac
 exit 0

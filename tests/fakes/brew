@@ -1,11 +1,27 @@
 #!/bin/sh
 # Fake Homebrew. Records every invocation to $CALLS_LOG, emits canned output.
-# FAKE_BREW_FAIL=1 makes `upgrade --formula` fail, to exercise fail-soft.
+# FAKE_BREW_FAIL=1     makes `upgrade --formula` fail, to exercise fail-soft.
+# FAKE_BREW_PINNED=x   keeps formula x outdated after the upgrade, as pinning does.
+# FAKE_BREW_SIGTERM=1  sends SIGTERM to tool-update during `brew update`.
+# FAKE_BREW_UPDATE_FAIL=1 makes `brew update` fail, as offline or with a broken tap.
+# Outdated lists come back empty once this run's log shows the matching
+# upgrade, so "N updated" is checked against a real re-check.
 echo "brew $*" >> "$CALLS_LOG"
+upgraded() { grep -qx "brew upgrade $1" "$CALLS_LOG"; }
 case "$*" in
-  "update") exit 0 ;;
-  "outdated --formula --quiet") printf 'ffmpeg\nripgrep\nnode\n' ;;
-  "outdated --cask --quiet")    printf 'iterm2\n' ;;
+  "update")
+      [ -n "$FAKE_BREW_SIGTERM" ] && kill -TERM "$PPID"
+      if [ -n "$FAKE_BREW_UPDATE_FAIL" ]; then
+        echo "Error: Fetching /opt/homebrew/Library/Taps/someone/homebrew-tap failed!" >&2; exit 1
+      fi
+      exit 0 ;;
+  "outdated --formula --quiet")
+      if upgraded --formula; then
+        [ -n "$FAKE_BREW_PINNED" ] && echo "$FAKE_BREW_PINNED"
+      else
+        printf 'ffmpeg\nripgrep\nnode\n'
+      fi ;;
+  "outdated --cask --quiet") upgraded --cask || printf 'iterm2\n' ;;
   "upgrade --formula")
       if [ -n "$FAKE_BREW_FAIL" ]; then echo "Error: ffmpeg failed to upgrade" >&2; exit 1; fi
       echo "==> Upgrading ffmpeg 7.1 -> 7.2 (addresses CVE-2026-1234)" ;;

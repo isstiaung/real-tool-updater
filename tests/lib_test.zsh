@@ -29,6 +29,12 @@ assert_eq "$(short_list $'a\nb\nc\nd\ne')"      "a, b, c, d, +1 more" "truncates
 assert_eq "$(short_list $'a\nb\nc\nd\ne\nf\ng')" "a, b, c, d, +3 more" "counts the remainder"
 assert_eq "$(short_list $'a\n\nb')"             "a, b" "skips blank entries"
 
+suite "lib.zsh — upgrade_detail"
+assert_eq "$(upgrade_detail $'a\nb\nc' '')"   "3 updated (a, b, c)" "everything left the outdated list"
+assert_eq "$(upgrade_detail $'a\nb' 'b')"     "1 updated (a); 1 held back (b)" "a still-outdated package is held back, not updated"
+assert_eq "$(upgrade_detail 'a' 'a')"         "nothing upgraded; 1 held back (a)" "nothing moved"
+assert_eq "$(upgrade_detail 'a' $'a\nz')"     "nothing upgraded; 1 held back (a)" "newly outdated packages are ignored"
+
 suite "lib.zsh — human_time"
 assert_eq "$(human_time 0)"    "0s"     "zero seconds"
 assert_eq "$(human_time 9)"    "9s"     "sub-minute stays in seconds"
@@ -38,8 +44,8 @@ assert_eq "$(human_time 134)"  "2m 14s" "minutes and seconds"
 assert_eq "$(human_time 3600)" "60m 0s" "an hour is reported in minutes"
 
 suite "lib.zsh — have"
-have zsh    && _pass "finds a command that exists" || _fail "finds a command that exists"
-have __nope || _pass "rejects a command that does not exist" || _fail "rejects a missing command"
+if have zsh;     then _pass "finds a command that exists";     else _fail "finds a command that exists"; fi
+if ! have __nope; then _pass "rejects a command that does not exist"; else _fail "rejects a command that does not exist"; fi
 
 suite "lib.zsh — setup_colors"
 USE_COLOR=1; NO_COLOR=""; setup_colors
@@ -65,7 +71,7 @@ assert_eq "$(wc -l < $RESULTS_FILE | tr -d ' ')" 2 "appends rather than overwrit
 # The footer counts failures by grepping for a tab-delimited status, so the
 # exact field separator matters — assert the shape the main script relies on.
 : > $RESULTS_FILE
-result npm "npm globals" fail "boom"
+result npm "npm globals" fail "boom" >/dev/null   # fail lines print even under QUIET
 assert_eq "$(grep -c $'\tfail\t' $RESULTS_FILE)" 1 "fail rows are greppable as \\tfail\\t"
 
 suite "lib.zsh — result prints a padded line when not quiet"
@@ -76,6 +82,13 @@ out=$(result uv_self "uv self" ok "already latest")
 assert_contains "$out" "uv self ......" "pads the label with dots"
 assert_contains "$out" "already latest" "includes the detail text"
 assert_not_contains "$out" $'\e[' "no ANSI escapes when color is disabled"
+
+suite "lib.zsh — result under --quiet prints only problems"
+QUIET=1
+assert_eq "$(result gh "gh extensions" ok "already latest")" "" "an ok line stays silent"
+assert_eq "$(result pipx "pipx" skip "not installed")" "" "a skip line stays silent"
+assert_contains "$(result pipx "pipx" fail "upgrade errored")" "upgrade errored" "a fail line is printed"
+assert_contains "$(result macos "macos updates" warn "1 available")" "1 available" "a warn line is printed"
 
 suite "lib.zsh — logfile_for"
 RUN_DIR=/tmp/run

@@ -29,7 +29,7 @@ upd_uv_tools() {
       result uv_tools "uv tools" ok "$u updated ($(short_list "$upgraded"))"
     fi
   else
-    result uv_tools "uv tools" warn "upgrade errored — see log"
+    result uv_tools "uv tools" fail "upgrade errored — see log"
   fi
 }
 
@@ -42,13 +42,17 @@ upd_uv_self() {
     return
   fi
 
-  local out
-  out=$(uv self update 2>&1)
+  local out rc
+  out=$(uv self update 2>&1); rc=$?
   print -r -- "$out" >> $log
 
-  if print -r -- "$out" | grep -qiE 'only available|installed via|not.*standalone'; then
+  # A brew/pip-installed uv refuses to self-update (with a non-zero exit) —
+  # that's "managed elsewhere", not a failure, so it's matched before rc.
+  if print -r -- "$out" | grep -qiE 'only available|installed via|external package manager|not.*standalone'; then
     result uv_self "uv self" skip "managed externally (e.g. brew)"
-  elif print -r -- "$out" | grep -qiE 'up to date|already on the latest'; then
+  elif (( rc != 0 )); then
+    result uv_self "uv self" fail "self-update failed — see log"
+  elif print -r -- "$out" | grep -qiE 'up to date|on the latest'; then
     result uv_self "uv self" ok "already latest"
   elif print -r -- "$out" | grep -qiE 'updated|upgraded'; then
     local v

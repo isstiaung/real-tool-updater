@@ -1,5 +1,13 @@
 # cargo.sh — cargo-installed binaries (needs the cargo-update crate)
 
+# _cargo_pending <install-update output> — names whose "Needs update" column
+# says Yes. cargo-update prints this table for both -l and -a, which makes it
+# the one reliable list: the rest of -a's output mixes in cargo's own
+# "Updating crates.io index" lines, which are not packages.
+_cargo_pending() {
+  print -r -- "$1" | grep -iE '[[:space:]]yes[[:space:]]*$' | awk '{print $1}'
+}
+
 upd_cargo() {
   have cargo || { result cargo "cargo" skip "not installed"; return }
   local log=$(logfile_for cargo)
@@ -11,8 +19,7 @@ upd_cargo() {
 
   if (( DRY_RUN )); then
     local pending
-    pending=$(cargo install-update -l 2>>$log | grep -iE '[[:space:]]yes[[:space:]]*$' \
-      | awk '{print $1}')
+    pending=$(_cargo_pending "$(cargo install-update -l 2>>$log)")
     local n=$(nonempty_lines "$pending")
     if (( n == 0 )); then
       result cargo "cargo" ok "already latest"
@@ -22,16 +29,17 @@ upd_cargo() {
     return
   fi
 
-  if cargo install-update -a >>$log 2>&1; then
-    local upd
-    upd=$(grep -E '^[[:space:]]*Updating' $log | awk '{print $2}' | sort -u)
-    local n=$(nonempty_lines "$upd")
-    if (( n == 0 )); then
-      result cargo "cargo" ok "already latest"
-    else
-      result cargo "cargo" ok "$n updated ($(short_list "$upd"))"
-    fi
+  local out rc
+  out=$(cargo install-update -a 2>&1); rc=$?
+  print -r -- "$out" >> $log
+
+  local upd=$(_cargo_pending "$out")
+  local n=$(nonempty_lines "$upd")
+  if (( rc != 0 )); then
+    result cargo "cargo" fail "upgrade errored — see log"
+  elif (( n == 0 )); then
+    result cargo "cargo" ok "already latest"
   else
-    result cargo "cargo" warn "upgrade errored — see log"
+    result cargo "cargo" ok "$n updated ($(short_list "$upd"))"
   fi
 }

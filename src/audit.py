@@ -5,15 +5,23 @@ Modes:
   audit.py            full report — unused tools, uninstall commands, disk hogs
   audit.py --summary  brief counts only (used by `tool-update` normal runs)
 
-Heuristics, not certainties: "unused" is inferred from shell history, so
-review every suggested command before running it.
+Heuristics, not certainties: "unused" is inferred from shell history plus
+shell startup files, so review every suggested command before running it.
 
-To keep the signal honest, the brew check only flags a formula when it
-actually installs a command-line executable AND none of those commands
-appear in your history. Pure libraries (no binaries) are never flagged —
-you can't "use" them from a prompt — and a small set of tools known to be
-driven by editors/other tooling rather than typed by hand is excluded.
+To keep the signal honest:
+- a tool counts as used if any command it provides appears in history OR in
+  ~/.zshrc & co., because aliases (`alias ls=eza`), keybindings
+  (`source <(fzf --zsh)`) and env vars (`MANPAGER=… bat`) never show up in
+  history as typed commands;
+- brew formulas are flagged only when they put a command on PATH — pure
+  libraries and keg-only formulas expose nothing you could have typed;
+- npm globals are judged by the commands in their package.json `bin`, not by
+  package name (typescript runs as `tsc`, @anthropic-ai/claude-code as
+  `claude`);
+- the verdict says how far back the history actually reaches, and with no
+  history at all nothing is flagged — otherwise everything would look unused.
 """
+import json
 import os
 import re
 import shutil
@@ -36,12 +44,21 @@ KNOWN_INDIRECT = {
     "pkg-config", "pkgconf", "autoconf", "automake", "libtool",
 }
 
+# Shell startup files read for aliases, keybindings and env vars.
+CONFIG_FILES = (".zshrc", ".zprofile", ".zshenv", ".zlogin",
+                ".bashrc", ".bash_profile", ".profile")
 
-def sh(*args: str, timeout: int = 90) -> str:
+# Splits shell text into words on whitespace, operators and quotes, plus the
+# `=` `$` `{}` `:` of assignments and PATH lists — so `alias ls="eza"` and
+# `MANPAGER="sh -c '… bat -l man'"` both surface the tool's name.
+SPLIT = re.compile(r"""[\s|&;()<>"'`=${}:]+""")
+
+
+def sh(*args: str, timeout: int = 90, env: dict = None) -> str:
     """Run a command, return stdout, swallow every failure."""
     try:
         return subprocess.run(
-            args, capture_output=True, text=True, timeout=timeout
+            args, capture_output=True, text=True, timeout=timeout, env=env
         ).stdout
     except (subprocess.SubprocessError, OSError):
         return ""
@@ -51,34 +68,112 @@ def have(cmd: str) -> bool:
     return shutil.which(cmd) is not None
 
 
-def history_commands(days: int = DAYS) -> set:
-    """Collect command tokens invoked within `days` from shell history."""
-    cutoff = time.time() - days * 86400
+def tilde(path: Path) -> str:
+    home = str(Path.home())
+    return "~" + str(path)[len(home):] if str(path).startswith(home + "/") else str(path)
+
+
+def words_in(text: str) -> set:
+    """Every word in a line of shell, reduced to its basename (/x/bin/rg → rg)."""
     words: set = set()
+    for tok in SPLIT.split(text):
+        base = os.path.basename(tok.rstrip("/"))
+        if base:
+            words.add(base)
+    return words
+
+
+class History:
+    """What shell history says was run, and how far back it actually reaches."""
+
+    def __init__(self) -> None:
+        self.words: set = set()
+        self.files: list = []
+        self.lines = 0       # non-blank history lines read
+        self.dated = 0       # ...of which carried a zsh extended-history timestamp
+        self.oldest = None   # earliest timestamp seen, inside the window or not
+
+    def window(self, days: int = DAYS) -> str:
+        """The span an "unused" verdict really covers, in words."""
+        if not self.dated:
+            return f"your shell history ({self.lines} lines, no timestamps)"
+        covered = int((time.time() - self.oldest) // 86400)
+        if covered < days:
+            return f"the {covered} day(s) your history covers"
+        return f"{days}+ days"
+
+
+def history_files() -> list:
+    """Every shell history file that exists. zsh's location varies — an
+    exported $HISTFILE, $ZDOTDIR, prezto's .zhistory — and missing the real
+    one would make every tool look unused, so look in all of them."""
     home = Path.home()
+    zdot = Path(os.environ.get("ZDOTDIR") or home)
+    candidates = []
+    if os.environ.get("HISTFILE"):
+        candidates.append(Path(os.environ["HISTFILE"]).expanduser())
+    candidates += [zdot / ".zsh_history", zdot / ".zhistory",
+                   home / ".zsh_history", home / ".zhistory", home / ".bash_history"]
+    found: list = []
+    for p in candidates:
+        if p not in found and p.is_file():
+            found.append(p)
+    return found
+
+
+def read_history(days: int = DAYS) -> History:
+    """Collect command words invoked within `days` from shell history."""
+    cutoff = time.time() - days * 86400
+    h = History()
     extended = re.compile(r"^: (\d+):\d+;(.*)")
-    for hist in (home / ".zsh_history", home / ".bash_history"):
-        if not hist.exists():
-            continue
+    for hist in history_files():
         try:
             raw = hist.read_text(errors="ignore")
         except OSError:
             continue
+        h.files.append(hist)
         for line in raw.splitlines():
+            if not line.strip():
+                continue
+            h.lines += 1
             cmd = line
             m = extended.match(line)
             if m:
                 # zsh extended-history line: honor the timestamp.
-                if int(m.group(1)) < cutoff:
+                ts = int(m.group(1))
+                h.dated += 1
+                h.oldest = ts if h.oldest is None else min(h.oldest, ts)
+                if ts < cutoff:
                     continue
                 cmd = m.group(2)
             # bash_history has no timestamps by default — those lines
             # are kept unconditionally rather than dropped.
-            for tok in re.split(r"[\s|&;()<>]+", cmd):
-                tok = tok.strip()
-                if tok:
-                    words.add(os.path.basename(tok))
-    return words
+            h.words |= words_in(cmd)
+    return h
+
+
+def config_commands() -> tuple:
+    """(words, files) from shell startup files. Commented-out lines are
+    skipped — a disabled alias is not evidence of use."""
+    home = Path.home()
+    dirs = [home]
+    zdot = Path(os.environ.get("ZDOTDIR") or home)
+    if zdot != home:
+        dirs.append(zdot)
+    words: set = set()
+    files: list = []
+    for d in dirs:
+        for name in CONFIG_FILES:
+            p = d / name
+            try:
+                text = p.read_text(errors="ignore")
+            except OSError:
+                continue
+            files.append(p)
+            for line in text.splitlines():
+                if not line.lstrip().startswith("#"):
+                    words |= words_in(line)
+    return words, files
 
 
 def brew_leaves() -> list:
@@ -108,6 +203,13 @@ def formula_binaries(prefix: str, formula: str) -> list:
     return bins
 
 
+def on_path(prefix: str, bins: list) -> bool:
+    """True if any of the commands is linked into <prefix>/bin or sbin.
+    Keg-only formulas (libarchive, libxml2, curl…) keep their binaries in
+    opt/ only, so "never typed" says nothing about whether they're needed."""
+    return any((Path(prefix) / d / b).exists() for b in bins for d in ("bin", "sbin"))
+
+
 def cellar_sizes() -> dict:
     prefix = sh("brew", "--prefix").strip()
     if not prefix:
@@ -127,15 +229,46 @@ def cellar_sizes() -> dict:
     return sizes
 
 
-def npm_globals() -> list:
-    pkgs: list = []
-    for line in sh("npm", "ls", "-g", "--depth=0", "--parseable").splitlines():
-        marker = "node_modules/"
+def package_bins(pkg_dir: str, name: str) -> list:
+    """Commands a global npm package puts on PATH: its package.json `bin`."""
+    try:
+        with open(os.path.join(pkg_dir, "package.json")) as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return []
+    bin_field = data.get("bin") if isinstance(data, dict) else None
+    if isinstance(bin_field, str):
+        return [name.split("/")[-1]]   # a bare string installs the package's own name
+    if isinstance(bin_field, dict):
+        return sorted(bin_field)
+    return []
+
+
+def npm_command() -> str:
+    """The npm whose globals to audit. tool-update exports the one its npm
+    updater resolved (nvm's default node, not just whatever is first on PATH)
+    as TOOL_UPDATE_NPM, so the audit judges the same packages it updates."""
+    npm = os.environ.get("TOOL_UPDATE_NPM", "")
+    if npm and os.access(npm, os.X_OK):
+        return npm
+    return "npm" if have("npm") else ""
+
+
+def npm_globals(npm: str = "npm") -> dict:
+    """{package name: [commands it installs]} for every global npm package."""
+    # npm is `#!/usr/bin/env node`: with its own directory first on PATH it
+    # runs on its own node and lists that node's globals, not PATH's node's.
+    env = None
+    if os.path.isabs(npm):
+        env = dict(os.environ, PATH=os.path.dirname(npm) + os.pathsep + os.environ.get("PATH", ""))
+    pkgs: dict = {}
+    marker = "node_modules/"
+    for line in sh(npm, "ls", "-g", "--depth=0", "--parseable", env=env).splitlines():
         idx = line.find(marker)
         if idx >= 0:
             name = line[idx + len(marker):].strip()
             if name:
-                pkgs.append(name)
+                pkgs[name] = package_bins(line.strip(), name)
     return pkgs
 
 
@@ -151,41 +284,60 @@ def vscode_extensions() -> list:
 
 
 def main() -> int:
-    invoked = history_commands()
+    hist = read_history()
+    config_words, config_files = config_commands()
+    invoked = hist.words | config_words
+    span = hist.window()
+    usable = hist.lines > 0
+
     summary: list = []
-    full: list = []
+    notes: list = []   # what the verdicts rest on
+    full: list = []    # findings
+
+    if not usable:
+        summary.append("unused-tool check skipped: no shell history found")
+        notes.append("No shell history found, so nothing can be judged unused — "
+                     "skipping the brew and npm usage checks.")
+    else:
+        sources = ", ".join(tilde(p) for p in hist.files + config_files)
+        notes.append(f"Usage evidence: {sources}")
+        if not hist.dated:
+            notes.append(f"   History has no timestamps, so the {DAYS}-day window can't be "
+                         "applied — `setopt EXTENDED_HISTORY` in ~/.zshrc fixes that "
+                         "going forward.")
 
     if have("brew"):
-        prefix = sh("brew", "--prefix").strip()
-        libs_skipped = 0
-        unused: list = []  # (formula, [command names])
-        for f in brew_leaves():
-            name_root = f.split("/")[-1].split("@")[0]
-            if name_root in KNOWN_INDIRECT:
-                continue
-            bins = formula_binaries(prefix, f)
-            if not bins:
-                libs_skipped += 1            # library — nothing to "use"
-                continue
-            # Used if the formula name or ANY command it provides is in history.
-            if name_root in invoked or any(b in invoked for b in bins):
-                continue
-            # Display order: the command matching the formula name first (the
-            # recognizable one), then the rest — so we don't lead with obscure
-            # helper scripts like check_arm_indent.sh.
-            lead = [b for b in sorted(bins) if b == name_root or b.startswith(name_root)]
-            rest = [b for b in sorted(bins) if b not in lead]
-            unused.append((f, lead + rest))
-        unused.sort()
+        if usable:
+            prefix = sh("brew", "--prefix").strip()
+            skipped = 0
+            unused: list = []  # (formula, [command names])
+            for f in brew_leaves():
+                name_root = f.split("/")[-1].split("@")[0]
+                if name_root in KNOWN_INDIRECT:
+                    continue
+                bins = formula_binaries(prefix, f)
+                if not bins or not on_path(prefix, bins):
+                    skipped += 1      # library or keg-only — nothing typed to judge by
+                    continue
+                # Used if the formula name or ANY command it provides is mentioned.
+                if name_root in invoked or any(b in invoked for b in bins):
+                    continue
+                # Display order: the command matching the formula name first (the
+                # recognizable one), then the rest — so we don't lead with obscure
+                # helper scripts like check_arm_indent.sh.
+                lead = [b for b in sorted(bins) if b == name_root or b.startswith(name_root)]
+                rest = [b for b in sorted(bins) if b not in lead]
+                unused.append((f, lead + rest))
+            unused.sort()
 
-        if unused:
-            summary.append(f"{len(unused)} brew CLIs not run in {DAYS}+ days")
-            full.append(f"## brew — {len(unused)} command-line formula(s) unused for {DAYS}+ days")
-            full.append(f"   (provides a binary you haven't run; {libs_skipped} "
-                        "libraries skipped as un-auditable)")
-            for f, bins in unused:
-                cmds = ", ".join(bins[:4]) + (" …" if len(bins) > 4 else "")
-                full.append(f"   brew uninstall {f:<28} # commands: {cmds}")
+            if unused:
+                summary.append(f"{len(unused)} brew CLIs not run in {span}")
+                full.append(f"## brew — {len(unused)} command-line formula(s) not run in {span}")
+                full.append(f"   ({skipped} libraries/keg-only formulas skipped: "
+                            "nothing of theirs is on PATH to run)")
+                for f, bins in unused:
+                    cmds = ", ".join(bins[:4]) + (" …" if len(bins) > 4 else "")
+                    full.append(f"   brew uninstall {f:<28} # commands: {cmds}")
 
         if not SUMMARY:
             hogs = sorted(
@@ -198,18 +350,22 @@ def main() -> int:
                 for name, mb in hogs:
                     full.append(f"   {name}: {mb} MB")
 
-    if have("npm"):
+    npm = npm_command()
+    if npm and usable:
         ignore = {"npm", "corepack", "npx"}
-        unused = sorted(
-            p for p in npm_globals()
-            if os.path.basename(p) not in invoked and p not in ignore
-        )
+        unused = []
+        for p, bins in sorted(npm_globals(npm).items()):
+            if p in ignore or not bins:
+                continue  # installs no command — nothing to have run
+            if os.path.basename(p) in invoked or any(b in invoked for b in bins):
+                continue
+            unused.append((p, bins))
         if unused:
             summary.append(f"{len(unused)} npm globals possibly unused")
             full.append("")
-            full.append(f"## npm globals — {len(unused)} possibly unused")
-            for p in unused:
-                full.append(f"   npm uninstall -g {p}")
+            full.append(f"## npm globals — {len(unused)} not run in {span}")
+            for p, bins in unused:
+                full.append(f"   npm uninstall -g {p:<26} # commands: {', '.join(bins[:4])}")
 
     # VS Code intentionally omitted: it exposes no per-extension usage signal,
     # and "extension folder mtime" only tracks updates, not use — so any
@@ -227,8 +383,12 @@ def main() -> int:
             print(f"  - {line}")
     else:
         print("🔍 Tool Audit\n")
+        for line in notes:
+            print(line)
+        print()
         if not full:
-            print("Everything installed looks actively used — nothing to suggest. ✓")
+            print("Everything installed looks actively used — nothing to suggest. ✓"
+                  if usable else "Nothing else to report.")
         else:
             for line in full:
                 print(line)

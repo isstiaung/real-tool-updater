@@ -4,30 +4,41 @@ upd_brew_formulas() {
   have brew || { result brew_formulas "brew formulas" skip "not installed"; return }
   local log=$(logfile_for brew_formulas)
 
-  # `brew update` is a silent git fetch that can take 30-60s. Without a hint
-  # the whole tool looks frozen on its very first step.
-  (( QUIET )) || print -r -- "${C_DIM}  refreshing Homebrew database (~30s, first run only)…${C_RESET}"
-  brew update >>$log 2>&1
+  # `brew update` is a silent git/API fetch that can take 30-60s. Without a
+  # hint the whole tool looks frozen on its very first step. It runs under
+  # --dry-run too: it refreshes Homebrew's own index (never an installed
+  # package), and without it "what would update" is answered from stale data.
+  (( QUIET )) || print -r -- "${C_DIM}  refreshing Homebrew's package index (can take ~30s)…${C_RESET}"
+  BREW_INDEX_STALE=0
+  brew update >>$log 2>&1 || BREW_INDEX_STALE=1
 
   local outdated
   outdated=$(brew outdated --formula --quiet 2>>$log)
   local n=$(nonempty_lines "$outdated")
 
+  local state detail
   if (( n == 0 )); then
-    result brew_formulas "brew formulas" ok "already latest"
-    return
-  fi
-
-  if (( DRY_RUN )); then
-    result brew_formulas "brew formulas" dryrun "$n would update ($(short_list "$outdated"))"
-    return
-  fi
-
-  if brew upgrade --formula >>$log 2>&1; then
-    result brew_formulas "brew formulas" ok "$n updated ($(short_list "$outdated"))"
+    state=ok detail="already latest"
+  elif (( DRY_RUN )); then
+    state=dryrun detail="$n would update ($(short_list "$outdated"))"
+  elif brew upgrade --formula >>$log 2>&1; then
+    local after
+    after=$(brew outdated --formula --quiet 2>>$log)
+    state=ok detail="$(upgrade_detail "$outdated" "$after")"
   else
-    result brew_formulas "brew formulas" warn "$n attempted, some errors — see log"
+    state=fail detail="$n attempted, some errors — see log"
   fi
+
+  # A failed refresh (offline, or one broken third-party tap) means the
+  # outdated list above came from a stale index, so "already latest" may be
+  # untrue. Upgrading what brew does know about still goes ahead — a broken
+  # tap shouldn't block every other formula — but the step counts as failed
+  # so a cron run hears about it.
+  if (( BREW_INDEX_STALE )); then
+    [[ $state == ok ]] && state=fail
+    detail+=" — but \`brew update\` failed, so this may be stale; see log"
+  fi
+  result brew_formulas "brew formulas" $state "$detail"
 }
 
 upd_brew_cleanup() {

@@ -46,14 +46,15 @@ USAGE
   tool-update [options]
 
 OPTIONS
-  --dry-run         Show what would update; change nothing
+  --dry-run         Show what would update; change nothing (Homebrew's
+                    package index is still refreshed, to know what's new)
   --report          Also save a full markdown report to ~/tool-update-reports/
   --audit           Audit unused tools & disk hogs, then exit (no updates)
   --only a,b        Update only these managers
   --skip a,b        Update everything except these
   --security-only   Run a full update, then highlight CVE-tagged changes
   --macos           Also check macOS software updates (lists only — never installs)
-  --quiet, -q       Minimal stdout; pair with --report for cron
+  --quiet, -q       Print only problems; pair with --report for cron
   --no-color        Disable colored output
   --version         Print version and exit
   -h, --help        Show this help
@@ -62,6 +63,11 @@ MANAGERS (names for --only / --skip)
   brew  uv  npm  pipx  pip  cargo  rbenv  gh  vscode  claude
   (pip user packages are skipped unless named explicitly in --only)
 
+EXIT STATUS
+  0  every updater ran (warnings, e.g. pending macOS updates, are allowed)
+  1  an updater failed (the rest still ran), or another run is in progress
+  2  bad usage
+
 NOTE ON --security-only
   Package managers do not expose per-CVE upgrades — security fixes ship
   bundled inside ordinary version bumps. This flag runs a normal update
@@ -69,6 +75,21 @@ NOTE ON --security-only
   patches in isolation.
 EOF
 }
+
+usage_error() { print -u2 -r -- "tool-update: $1 (try --help)"; exit 2 }
+
+# need_list <flag> <value> — --only/--skip without a list must be an error, not
+# a no-op: an empty --only means "run everything", and `--skip --dry-run`
+# would swallow the --dry-run and run a real update.
+need_list() {
+  [[ -n $2 && $2 != -* ]] || usage_error "$1 needs a comma-separated list of managers, e.g. $1 brew,npm"
+}
+
+# --- updater registry (order matters) ---------------------------------------
+local -a REG_ID REG_GROUP
+REG_ID=(brew_formulas brew_cask brew_cleanup uv_tools uv_self npm pipx pip \
+        cargo rbenv gh vscode claude)
+REG_GROUP=(brew brew brew uv uv npm pipx pip cargo rbenv gh vscode claude)
 
 # --- parse args -------------------------------------------------------------
 while (( $# )); do
@@ -80,16 +101,27 @@ while (( $# )); do
     --macos)          DO_MACOS=1 ;;
     --quiet|-q)       QUIET=1 ;;
     --no-color)       USE_COLOR=0 ;;
-    --only)           shift; ONLY=$1 ;;
-    --only=*)         ONLY=${1#--only=} ;;
-    --skip)           shift; SKIP=$1 ;;
-    --skip=*)         SKIP=${1#--skip=} ;;
+    --only)           need_list $1 "${2:-}"; shift; ONLY=$1 ;;
+    --only=*)         ONLY=${1#--only=}; need_list --only "$ONLY" ;;
+    --skip)           need_list $1 "${2:-}"; shift; SKIP=$1 ;;
+    --skip=*)         SKIP=${1#--skip=}; need_list --skip "$SKIP" ;;
     --version)        print -r -- "tool-update $VERSION"; exit 0 ;;
     -h|--help)        show_help; exit 0 ;;
-    *) print -u2 -r -- "tool-update: unknown option '$1' (try --help)"; exit 2 ;;
+    *) usage_error "unknown option '$1'" ;;
   esac
   shift
 done
+
+# A typo must not silently match nothing: `--skip claude-code` would then
+# update the very thing you meant to skip. Spaces are tolerated ("brew, npm").
+local -a only_list skip_list
+only_list=(${${(s:,:)ONLY}// /})
+skip_list=(${${(s:,:)SKIP}// /})
+for _m in $only_list $skip_list; do
+  (( ${REG_GROUP[(Ie)$_m]} )) \
+    || usage_error "unknown manager '$_m' — valid: ${(j: :)${(@u)REG_GROUP}}"
+done
+unset _m
 
 # --- load helpers + updaters ------------------------------------------------
 source $SRC_DIR/lib.zsh
@@ -97,6 +129,11 @@ for f in $SRC_DIR/updaters/*.sh(N); do
   source $f
 done
 setup_colors
+
+# audit.py lists npm globals with the npm the updater resolved (nvm's default,
+# not just whatever is first on PATH), so the audit and the update agree on
+# which node's packages they mean.
+export TOOL_UPDATE_NPM=$(_npm_bin)
 
 # --- audit-only path: no updates --------------------------------------------
 if (( DO_AUDIT )); then
@@ -109,25 +146,28 @@ fi
 # after the run. Each run wipes and replaces the previous run's logs.
 STATE_DIR=${XDG_STATE_HOME:-$HOME/.local/state}/tool-update
 RUN_DIR=$STATE_DIR/last-run
+
+# One run at a time: a second run (cron overlapping a manual one) would wipe
+# the first's logs mid-flight. The lock lives outside last-run/ so the wipe
+# below never touches it, and the kernel drops it when this process exits —
+# a crashed run can't leave a stale lock behind.
+mkdir -p "$STATE_DIR"
+: >> "$STATE_DIR/lock"
+zmodload -F zsh/system b:zsystem
+if ! zsystem flock -t 0 -f LOCK_FD "$STATE_DIR/lock" 2>/dev/null; then
+  print -u2 -r -- "tool-update: another run is already in progress (lock: $STATE_DIR/lock)"
+  exit 1
+fi
+
 rm -rf "$RUN_DIR"
 mkdir -p "$RUN_DIR/logs"
 RESULTS_FILE=$RUN_DIR/results.tsv
 : > $RESULTS_FILE
 # On Ctrl-C / TERM, print a notice and exit. Logs are kept on purpose — an
 # interrupted run is exactly when you want to inspect what happened.
-trap '(( QUIET )) || print -u2 -r -- "\n${C_YELLOW}⚠${C_RESET} interrupted — stopping. Logs: $RUN_DIR/logs/"; exit 130' INT TERM
+trap '(( QUIET )) || { print -u2; print -u2 -r -- "${C_YELLOW}⚠${C_RESET} interrupted — stopping. Logs: $RUN_DIR/logs/" }; exit 130' INT TERM
 
 typeset -i SECONDS=0
-
-# --- updater registry (order matters) ---------------------------------------
-local -a REG_ID REG_GROUP
-REG_ID=(brew_formulas brew_cask brew_cleanup uv_tools uv_self npm pipx pip \
-        cargo rbenv gh vscode claude)
-REG_GROUP=(brew brew brew uv uv npm pipx pip cargo rbenv gh vscode claude)
-
-local -a only_list skip_list
-only_list=(${(s:,:)ONLY})
-skip_list=(${(s:,:)SKIP})
 
 # should_run <group> — apply --only / --skip and the pip-by-default rule
 should_run() {
@@ -152,27 +192,33 @@ if (( ! QUIET )); then
 fi
 
 # --- run updaters -----------------------------------------------------------
+# stdin is closed for every updater. Their output goes to a log, so a prompt
+# (gem's "Overwrite the executable? [yN]") would wait on a question nobody can
+# see; with no stdin it takes its default instead. sudo reads /dev/tty
+# directly, so cask password prompts still reach you.
 local -i i
 for (( i = 1; i <= ${#REG_ID}; i++ )); do
   should_run ${REG_GROUP[i]} || continue
-  upd_${REG_ID[i]}
+  upd_${REG_ID[i]} </dev/null
 done
 
 # --- optional macOS check ---------------------------------------------------
 if (( DO_MACOS )); then
   log=$(logfile_for macos)
-  listing=$(softwareupdate -l 2>&1)
+  listing=$(softwareupdate -l 2>&1 </dev/null)
   print -r -- "$listing" >> $log
+  labels=$(print -r -- "$listing" | grep -E '^\s*\* ' | sed -E 's/^[[:space:]]*\* (Label: )?//')
+  n=$(nonempty_lines "$labels")
   if print -r -- "$listing" | grep -qiE 'no new software|no updates'; then
     result macos "macos updates" ok "already latest"
+  elif (( n == 0 )); then
+    # Neither "nothing new" nor a single update label: the check itself
+    # failed (offline, or Apple's update server unreachable).
+    result macos "macos updates" fail "check failed — see log"
+  elif (( DRY_RUN )); then
+    result macos "macos updates" dryrun "$n available (not applied)"
   else
-    labels=$(print -r -- "$listing" | grep -E '^\s*\* ' | sed -E 's/^[[:space:]]*\* (Label: )?//')
-    n=$(nonempty_lines "$labels")
-    if (( DRY_RUN )); then
-      result macos "macos updates" dryrun "$n available (not applied)"
-    else
-      result macos "macos updates" warn "$n available — run 'softwareupdate -i -a' (may reboot)"
-    fi
+    result macos "macos updates" warn "$n available — run 'softwareupdate -i -a' (may reboot)"
   fi
 fi
 
@@ -198,9 +244,17 @@ fi
 if (( DO_REPORT )); then
   report_dir=$HOME/tool-update-reports
   mkdir -p $report_dir
-  report_path=$report_dir/$(date +%F).md
-  if python3 $SRC_DIR/report.py "$RUN_DIR" "$report_path" \
-       "$(date '+%Y-%m-%d %H:%M')" "$elapsed" 2>/dev/null; then
+  # One file per run, never overwritten: the day's first real run keeps the
+  # plain YYYY-MM-DD.md name, later ones get -2, -3…, and dry runs get their
+  # own -dry-run name so they can never displace a record of real changes.
+  report_base=$report_dir/$(date +%F)
+  (( DRY_RUN )) && report_base+=-dry-run
+  report_path=$report_base.md
+  typeset -i k=2
+  while [[ -e $report_path ]]; do report_path=$report_base-$((k++)).md; done
+  report_args=("$RUN_DIR" "$report_path" "$(date '+%Y-%m-%d %H:%M')" "$elapsed")
+  (( DRY_RUN )) && report_args+=(--dry-run)
+  if python3 $SRC_DIR/report.py $report_args 2>/dev/null; then
     (( QUIET )) || { print; print -r -- "📄 Report saved to $report_path" }
   fi
 fi
@@ -223,9 +277,11 @@ else
   print -r -- "${C_GREEN}✓${C_RESET} Completed in $elapsed"
 fi
 
-# Point at the logs whenever something needs a closer look.
-if (( ! QUIET )) && (( fails > 0 || warns > 0 )); then
-  print -r -- "${C_DIM}  Logs: $RUN_DIR/logs/  (e.g. cat $RUN_DIR/logs/rbenv.log)${C_RESET}"
+# Point at the logs whenever something needs a closer look — under --quiet
+# too, where the problem lines above are the only output.
+if (( fails > 0 || warns > 0 )); then
+  first=$(awk -F'\t' '$3 == "fail" || $3 == "warn" { print $1; exit }' $RESULTS_FILE)
+  print -r -- "${C_DIM}  Logs: $RUN_DIR/logs/  (e.g. cat $RUN_DIR/logs/$first.log)${C_RESET}"
 fi
 
 (( fails > 0 )) && exit 1

@@ -1,4 +1,4 @@
-# rbenv-gems.sh — gems for the active rbenv Ruby
+# rbenv-gems.sh — gems for rbenv's global Ruby
 #
 # Always goes through `rbenv exec gem` so it targets the rbenv-managed Ruby,
 # never whatever `gem` happens to resolve to on PATH. macOS's /usr/bin/gem is
@@ -7,6 +7,12 @@
 upd_rbenv() {
   have rbenv || { result rbenv "rbenv gems" skip "not installed"; return }
   local log=$(logfile_for rbenv)
+
+  # Pin rbenv's global Ruby. Left alone, rbenv honors a .ruby-version in the
+  # *current directory*, so running tool-update inside a project would update
+  # that project's Ruby instead. An explicit RBENV_VERSION (`rbenv shell`) is
+  # a deliberate choice, so it still wins.
+  local -x RBENV_VERSION=${RBENV_VERSION:-$(rbenv global 2>>$log)}
 
   # If rbenv points at "system", there is no rbenv-managed Ruby to update.
   local rb_ver
@@ -32,8 +38,10 @@ upd_rbenv() {
 
   if rbenv exec gem update >>$log 2>&1; then
     rbenv rehash >>$log 2>&1
-    result rbenv "rbenv gems" ok "$n updated ($(short_list "$outdated"))"
+    local after
+    after=$(rbenv exec gem outdated 2>>$log | awk '{print $1}')
+    result rbenv "rbenv gems" ok "$(upgrade_detail "$outdated" "$after")"
   else
-    result rbenv "rbenv gems" warn "$n attempted, some errors — see log"
+    result rbenv "rbenv gems" fail "$n attempted, some errors — see log"
   fi
 }

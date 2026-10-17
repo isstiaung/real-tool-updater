@@ -1,7 +1,12 @@
 #!/bin/sh
+# FAKE_SWU_OFFLINE=1 simulates Apple's update server being unreachable.
 echo "softwareupdate $*" >> "$CALLS_LOG"
 case "$*" in
-  "-l") printf 'Software Update Tool\n\nFinding available software\n* Label: macOS Sequoia 15.6-24G84\n\tTitle: macOS Sequoia\n' ;;
+  "-l")
+      if [ -n "$FAKE_SWU_OFFLINE" ]; then
+        printf "Software Update Tool\n\nFinding available software\nCan't connect to the Apple Software Update server.\n"; exit 1
+      fi
+      printf 'Software Update Tool\n\nFinding available software\n* Label: macOS Sequoia 15.6-24G84\n\tTitle: macOS Sequoia\n' ;;
   *) exit 0 ;;
 esac
 exit 0

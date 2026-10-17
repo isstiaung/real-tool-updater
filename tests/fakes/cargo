@@ -1,8 +1,13 @@
 #!/bin/sh
+# cargo-update's real -a output: the status table, then per-package installs
+# whose nested `cargo install` prints its own "Updating crates.io index".
 echo "cargo $*" >> "$CALLS_LOG"
 case "$*" in
-  "install-update -l") printf 'Package  Installed  Latest  Needs update\nripgrep  14.0.0     14.1.0  Yes\n' ;;
-  "install-update -a") echo "    Updating ripgrep" ;;
+  "install-update -l") printf 'Package  Installed  Latest   Needs update\nripgrep  v14.0.0    v14.1.0  Yes\nfd-find  v10.1.0    v10.1.0  No\n' ;;
+  "install-update -a")
+      printf "    Updating registry 'https://github.com/rust-lang/crates.io-index'\n\n"
+      printf 'Package  Installed  Latest   Needs update\nripgrep  v14.0.0    v14.1.0  Yes\nfd-find  v10.1.0    v10.1.0  No\n\n'
+      printf 'Updating ripgrep\n    Updating crates.io index\n   Installed package `ripgrep v14.1.0` (executable `rg`)\n\nUpdated 1 package.\n' ;;
   *) exit 0 ;;
 esac
 exit 0

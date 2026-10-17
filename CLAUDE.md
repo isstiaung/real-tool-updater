@@ -63,25 +63,32 @@ Two properties are load-bearing and worth preserving:
   `path`, so a real `brew` can never shadow a fake — but a manager with no fake
   *would* resolve to the real binary. Any new updater needs a fake.
 - `cli_test.zsh` asserts that `--dry-run` produces **no** mutating call for any
-  manager, by grepping the recorded invocations. This is the executable form of
-  the "no surprises" principle — don't weaken it.
+  manager — every one, opt-in `pip` and `--macos` included — by grepping the
+  recorded invocations. This is the executable form of the "no surprises"
+  principle — don't weaken it.
 
 Fakes take `FAKE_*` environment variables to steer one-off scenarios
-(`FAKE_BREW_FAIL`, `FAKE_RBENV_VERSION`, `FAKE_PIP_MANAGED`, …) so error paths
-are testable without a second set of stubs.
+(`FAKE_BREW_FAIL`, `FAKE_BREW_UPDATE_FAIL`, `FAKE_BREW_PINNED`, `FAKE_PIPX_FAIL`, `FAKE_CLAUDE_FAIL`,
+`FAKE_RBENV_LOCAL`, `FAKE_GEM_PROMPT`, `FAKE_CODE_OLD`, `FAKE_SWU_OFFLINE`, …)
+so error paths are testable without a second set of stubs. Fakes print the
+real tools' output formats (gh's `[name]:` lines, cargo-update's table, uv's
+"on the latest version") — a fake shaped to fit the parser hides parser bugs.
+Outdated lists go empty once the calls log shows the matching upgrade, so the
+post-upgrade re-check is exercised too.
 
 ## Core Command
 
 ```bash
 tool-update                       # Update everything, show summary
 tool-update --dry-run             # Show what would update, don't change anything
+                                  #   (still runs `brew update` to refresh brew's index)
 tool-update --report              # Save full report to ~/tool-update-reports/
 tool-update --audit               # Show tools installed but unused for 90+ days
 tool-update --only brew,npm       # Update specific managers only
 tool-update --skip cargo,pip      # Update everything except these
 tool-update --security-only       # Full update, with CVE-tagged changes highlighted
 tool-update --macos               # Also list macOS software updates (never installs)
-tool-update --quiet               # Minimal stdout; pair with --report for cron
+tool-update --quiet               # Print only problems; pair with --report for cron
 tool-update --no-color            # Disable colored output
 tool-update --version             # Print version and exit
 ```
@@ -94,10 +101,22 @@ version bumps — so it runs a normal update and surfaces anything CVE-tagged.
 Manager names accepted by `--only` / `--skip`:
 `brew uv npm pipx pip cargo rbenv gh vscode claude`.
 `pip` is opt-in — it's skipped unless named explicitly in `--only`.
+An unknown name, or `--only`/`--skip` with no list, is a usage error (exit 2):
+falling through would update the very thing a typo'd `--skip` meant to protect.
+
+Exit status: `0` every updater ran (warnings allowed), `1` an updater failed
+or another run holds the lock, `2` bad usage. Updater errors are `fail` rows —
+the run still continues to the end (fail-soft), then exits 1. `warn` is for
+"needs your attention, nothing broke" (pending macOS updates) and exits 0.
+Success is decided by exit codes and a post-upgrade re-check, never by the
+absence of an error string.
 
 ## What Gets Updated (in order)
 
-1. **brew** formulas (`brew update && brew upgrade`)
+1. **brew** formulas (`brew update && brew upgrade`). If `brew update` fails
+   (offline, or one broken third-party tap) the upgrade still goes ahead, but
+   the step is a `fail` marked "may be stale" — an unrefreshed index can't
+   vouch for "already latest"
 2. **brew casks** (`brew upgrade --cask`)
 3. **brew cleanup** (`brew cleanup -s`)
 4. **uv tools** (`uv tool upgrade --all`)
@@ -106,9 +125,11 @@ Manager names accepted by `--only` / `--skip`:
 7. **pipx packages** (`pipx upgrade-all`)
 8. **pip user packages** (if any — usually skip unless explicitly configured)
 9. **cargo packages** (`cargo install-update -a` via `cargo-update`)
-10. **rbenv gems** (default gems via rbenv-default-gems)
+10. **rbenv gems** (`gem update` for rbenv's *global* Ruby — never a
+    `.ruby-version` in the current directory, never the system Ruby)
 11. **gh extensions** (`gh extension upgrade --all`)
-12. **VS Code extensions** (`code --update-extensions`)
+12. **VS Code extensions** (`code --update-extensions`, VS Code 1.86+; older
+    editors are probed via `--help` and only reported on)
 13. **Claude Code** (check version + update if needed)
 14. **macOS softwareupdate** (opt-in via `--macos`; **lists only, never installs** — these often want reboots)
 
@@ -147,19 +168,35 @@ non-quiet update run to print the one-line counts — so the history scan happen
 on ordinary runs too, and `--quiet` is what suppresses it. Keep that in mind
 when changing `audit.py`'s cost: it's on the hot path, not just `--audit`.
 
-It parses `~/.zsh_history` and `~/.bash_history` for the last 90 days (zsh
-extended-history timestamps are honored; undated `bash_history` lines are kept
-rather than dropped) and builds a set of every command invoked. Then:
+It reads shell history for the last 90 days — `~/.zsh_history`, plus
+`$ZDOTDIR`, prezto's `.zhistory`, an exported `$HISTFILE`, and
+`~/.bash_history` (zsh extended-history timestamps are honored; undated lines
+are kept rather than dropped) — **and** the shell startup files (`~/.zshrc`,
+`~/.zprofile`, `~/.zshenv`, `~/.bashrc`, …), and builds a set of every word in
+them. The startup files matter: tools reached through an alias (`alias
+ls=eza`), a keybinding (`source <(fzf --zsh)`) or an env var (`MANPAGER=…bat`)
+never appear in history, and flagging them would tell you to uninstall your
+`ls`. Then:
 
+- **Coverage:** the output says what the verdict actually spans. macOS's
+  default zsh keeps 1000 undated lines, so "90 days" is often false — without
+  timestamps it says "not run in your shell history (N lines, no timestamps)"
+  and suggests `setopt EXTENDED_HISTORY`. With **no** history at all, nothing
+  is flagged: an empty set would make every tool look unused.
 - **brew:** considers `brew leaves` only, so dependencies are never flagged. A
   formula is reported only when it exposes an executable in
-  `<prefix>/opt/<name>/{bin,sbin}` **and** neither its name nor any command it
-  provides appears in history. Header/library-only formulas are un-auditable —
-  you can't invoke them from a prompt — so they're counted and skipped. A small
+  `<prefix>/opt/<name>/{bin,sbin}` that is linked onto PATH (`<prefix>/bin`)
+  **and** neither its name nor any command it provides appears in the
+  evidence. Header/library-only and keg-only formulas are un-auditable — you
+  can't invoke them from a prompt — so they're counted and skipped. A small
   `KNOWN_INDIRECT` allowlist in `audit.py` excludes tools driven by editors or
   other tooling rather than typed by hand (`pipx`, `black`, `mypy`, …).
-- **npm globals:** flags global packages whose name never appears in history,
-  ignoring `npm`, `npx`, and `corepack`.
+- **npm globals:** judged by the commands in each package's `package.json`
+  `bin` (typescript → `tsc`, @anthropic-ai/claude-code → `claude`), not its
+  name. Packages that install no command are skipped, as are `npm`, `npx`, and
+  `corepack`. The npm used is the one the npm updater resolved (nvm's default
+  node), handed over as `$TOOL_UPDATE_NPM`, so the audit and the update look
+  at the same node's globals.
 - **VS Code extensions:** counted, never flagged. VS Code exposes no
   per-extension usage signal — directory mtime tracks updates, not use — so any
   staleness guess would be noise. The audit says how many are installed and
@@ -175,7 +212,9 @@ turn `--audit` into anything that uninstalls on its own.
 ## Report Mode
 
 `tool-update --report` writes a full markdown report:
-- Stored at `~/tool-update-reports/YYYY-MM-DD.md`
+- Stored at `~/tool-update-reports/YYYY-MM-DD.md`; later runs that day get
+  `-2`, `-3`… and dry runs get `YYYY-MM-DD-dry-run.md` (titled as a dry run),
+  so no run ever overwrites the record of an earlier one
 - A status table per manager, a security-notes section, and one collapsible
   `<details>` block per updater holding the tail of its raw log (last 6000
   chars, truncation marked)
@@ -193,15 +232,26 @@ Each run writes to `${XDG_STATE_HOME:-~/.local/state}/tool-update/last-run/`:
 `report.py`) and `logs/<id>.log` per updater. The directory is wiped at the
 start of every run and deliberately kept afterward — including on Ctrl-C,
 which is exactly when you want to read it. `security.py` and `report.py` both
-read this directory rather than re-running any package manager.
+read this directory rather than re-running any package manager (`report.py`
+imports `security.scan`, so the two never disagree).
+
+`tool-update/lock` (beside `last-run/`, so the wipe never touches it) is held
+with `zsystem flock` for the whole run; a second concurrent run exits 1 rather
+than deleting the first one's logs mid-flight. The kernel releases it when the
+process exits, so a crash can't leave it stale.
+
+Updaters run with stdin closed (`</dev/null`). Their output goes to the log,
+so a prompt (gem's "Overwrite the executable? [yN]") would otherwise wait on a
+question nobody can see; sudo reads `/dev/tty` directly, so cask password
+prompts still work.
 
 ## Key Design Principles
 
 - **Idempotent** — safe to run daily. If nothing needs updating, output is brief.
-- **Fail-soft** — if one updater errors (e.g., npm offline), continue with the rest. Don't abort.
+- **Fail-soft** — if one updater errors (e.g., npm offline), continue with the rest. Don't abort — but do record it as `fail` and exit 1 at the end.
 - **No surprises** — never auto-uninstall, never auto-pin, never push macOS updates without explicit flag.
 - **Fast skip** — if a manager isn't installed (e.g., no cargo), silently skip without warning every time.
-- **Cron-friendly** — `tool-update --quiet --report` produces minimal stdout, full report on disk. Add to weekly cron.
+- **Cron-friendly** — `tool-update --quiet --report` prints nothing unless something needs you (cron mails any output), exits 1 on failure, and leaves the full report on disk. Add to weekly cron.
 
 ## Out of Scope
 

@@ -1,8 +1,9 @@
 #!/bin/sh
+# Real gh prints one "[name]: …" line per extension, name without "gh-".
 echo "gh $*" >> "$CALLS_LOG"
 case "$*" in
-  "extension list")         printf 'gh copilot\tgithub/gh-copilot\tv1.0.0\n' ;;
-  "extension upgrade --all") echo "[gh-copilot]: upgraded from v1.0.0 to v1.1.0" ;;
+  "extension list") printf 'gh copilot\tgithub/gh-copilot\tv1.0.0\ngh dash\tdlvhdr/gh-dash\tv4.0.0\n' ;;
+  "extension upgrade --all") printf '[copilot]: upgraded from v1.0.0 to v1.1.0\n[dash]: already up to date\n' ;;
   *) exit 0 ;;
 esac
 exit 0

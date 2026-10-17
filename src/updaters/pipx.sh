@@ -16,8 +16,10 @@ upd_pipx() {
     return
   fi
 
-  local out
-  out=$(pipx upgrade-all 2>&1)
+  # pipx keeps going past a package that fails, then exits non-zero — so the
+  # exit code, not the absence of "upgraded" lines, decides success.
+  local out rc
+  out=$(pipx upgrade-all 2>&1); rc=$?
   print -r -- "$out" >> $log
 
   local upgraded
@@ -25,7 +27,9 @@ upd_pipx() {
     | awk '{print $3}' | sort -u)
   local u=$(nonempty_lines "$upgraded")
 
-  if (( u == 0 )); then
+  if (( rc != 0 )); then
+    result pipx "pipx" fail "upgrade errored — see log"
+  elif (( u == 0 )); then
     result pipx "pipx" ok "already latest"
   else
     result pipx "pipx" ok "$u updated ($(short_list "$upgraded"))"

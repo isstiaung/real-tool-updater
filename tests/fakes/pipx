@@ -1,8 +1,13 @@
 #!/bin/sh
+# FAKE_PIPX_FAIL=1 makes upgrade-all fail the way pipx does when one package can't upgrade.
 echo "pipx $*" >> "$CALLS_LOG"
 case "$*" in
   "list --short") printf 'httpie 3.2.2\n' ;;
-  "upgrade-all")  echo "upgraded package httpie from 3.2.2 to 3.2.3" ;;
+  "upgrade-all")
+      if [ -n "$FAKE_PIPX_FAIL" ]; then
+        echo "The following package(s) failed to upgrade: httpie" >&2; exit 1
+      fi
+      echo "upgraded package httpie from 3.2.2 to 3.2.3 (location: /Users/me/.local/pipx/venvs/httpie)" ;;
   *) exit 0 ;;
 esac
 exit 0

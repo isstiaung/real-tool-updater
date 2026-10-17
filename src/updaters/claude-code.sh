@@ -12,19 +12,19 @@ upd_claude() {
     return
   fi
 
-  local out
-  out=$(claude update 2>&1)
+  local out rc
+  out=$(claude update 2>&1); rc=$?
   print -r -- "$out" >> $log
 
   local after
   after=$(claude --version 2>>$log | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
 
-  if print -r -- "$out" | grep -qiE 'unknown command|no such|usage:|invalid'; then
+  if print -r -- "$out" | grep -qiE 'unknown command|no such command'; then
     result claude "claude code" skip "self-managed (no update subcommand)"
+  elif (( rc != 0 )); then
+    result claude "claude code" fail "update failed — see log"
   elif [[ -n $before && -n $after && $before != $after ]]; then
     result claude "claude code" ok "updated $before → $after"
-  elif print -r -- "$out" | grep -qiE 'latest|up.?to.?date'; then
-    result claude "claude code" ok "already latest (${after:-$before})"
   else
     result claude "claude code" ok "already latest (${after:-$before})"
   fi
