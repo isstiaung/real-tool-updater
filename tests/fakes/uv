@@ -1,8 +1,19 @@
 #!/bin/sh
+# FAKE_UV_BROKEN=1 — two tools' environments point at a Python that's gone,
+# as after Homebrew removed the python@3.x they were built on.
 echo "uv $*" >> "$CALLS_LOG"
 case "$*" in
-  "tool list")          printf 'ruff v0.5.0\nblack v24.1.0\n' ;;
-  "tool upgrade --all") echo "Updated ruff v0.5.0 -> v0.6.0" ;;
+  "tool list")
+      if [ -n "$FAKE_UV_BROKEN" ]; then
+        echo 'warning: Tool `httpx` environment not found (run `uv tool install httpx --reinstall` to reinstall)' >&2
+        echo 'warning: Tool `yt-dlp` environment not found (run `uv tool install yt-dlp --reinstall` to reinstall)' >&2
+      fi
+      printf 'ruff v0.5.0\nblack v24.1.0\n' ;;
+  "tool upgrade --all")
+      if [ -n "$FAKE_UV_BROKEN" ]; then
+        printf 'error: Failed to upgrade httpx\n  cause: `httpx` is not installed; run `uv tool install httpx` to install\n' >&2; exit 2
+      fi
+      echo "Updated ruff v0.5.0 -> v0.6.0" ;;
   "self update")        echo "You're on the latest version of uv (v0.5.11)" ;;
   *) exit 0 ;;
 esac

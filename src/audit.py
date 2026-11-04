@@ -91,6 +91,7 @@ class History:
         self.files: list = []
         self.lines = 0       # non-blank history lines read
         self.dated = 0       # ...of which carried a zsh extended-history timestamp
+        self.undated_old = 0  # undated lines before a file's first timestamp
         self.oldest = None   # earliest timestamp seen, inside the window or not
 
     def window(self, days: int = DAYS) -> str:
@@ -98,9 +99,15 @@ class History:
         if not self.dated:
             return f"your shell history ({self.lines} lines, no timestamps)"
         covered = int((time.time() - self.oldest) // 86400)
-        if covered < days:
-            return f"the {covered} day(s) your history covers"
-        return f"{days}+ days"
+        if covered >= days:
+            return f"{days}+ days"
+        since = "today" if covered == 0 else f"{covered} day(s) ago"
+        if self.undated_old:
+            # EXTENDED_HISTORY switched on recently: older undated history
+            # still counts as evidence, reaching back an unknown span.
+            return (f"your shell history ({self.lines} lines; "
+                    f"timestamped only since {since})")
+        return f"your history, which only reaches back to {since}"
 
 
 def history_files() -> list:
@@ -132,13 +139,19 @@ def read_history(days: int = DAYS) -> History:
         except OSError:
             continue
         h.files.append(hist)
+        seen_stamp = False
         for line in raw.splitlines():
             if not line.strip():
                 continue
             h.lines += 1
             cmd = line
             m = extended.match(line)
+            # Undated lines *after* a timestamp are multi-line continuations;
+            # only those before the first one are genuinely undated history.
+            if not m and not seen_stamp:
+                h.undated_old += 1
             if m:
+                seen_stamp = True
                 # zsh extended-history line: honor the timestamp.
                 ts = int(m.group(1))
                 h.dated += 1
@@ -305,6 +318,10 @@ def main() -> int:
             notes.append(f"   History has no timestamps, so the {DAYS}-day window can't be "
                          "applied — `setopt EXTENDED_HISTORY` in ~/.zshrc fixes that "
                          "going forward.")
+        elif hist.undated_old:
+            notes.append(f"   {hist.undated_old} older history lines have no timestamps; "
+                         f"the {DAYS}-day window takes over once timestamped history "
+                         "reaches back that far.")
 
     if have("brew"):
         if usable:

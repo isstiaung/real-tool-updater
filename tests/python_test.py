@@ -114,7 +114,22 @@ class HistoryParsing(FakeHome):
         now = int(time.time())
         self.write_zsh(f": {now - 10 * 86400}:0;a\n: {now}:0;b\n")
         self.assertEqual(audit.read_history(days=90).window(days=90),
-                         "the 10 day(s) your history covers")
+                         "your history, which only reaches back to 10 day(s) ago")
+
+    def test_recently_enabled_timestamps_dont_shrink_the_window_to_zero(self):
+        # EXTENDED_HISTORY switched on today: thousands of older undated lines
+        # are still evidence, so the window is not "0 days".
+        now = int(time.time())
+        self.write_zsh("old1\nold2\nold3\n" + f": {now}:0;new\n")
+        h = audit.read_history(days=90)
+        self.assertEqual(h.undated_old, 3)
+        self.assertEqual(h.window(days=90),
+                         "your shell history (4 lines; timestamped only since today)")
+
+    def test_multiline_continuations_are_not_old_undated_history(self):
+        now = int(time.time())
+        self.write_zsh(f": {now - 10 * 86400}:0;for x in a b; do\\\n  echo $x\\\ndone\n")
+        self.assertEqual(audit.read_history(days=90).undated_old, 0)
 
     def test_window_admits_missing_timestamps(self):
         self.write_zsh("a\nb\n")

@@ -4,6 +4,9 @@
 # FAKE_BREW_PINNED=x   keeps formula x outdated after the upgrade, as pinning does.
 # FAKE_BREW_SIGTERM=1  sends SIGTERM to tool-update during `brew update`.
 # FAKE_BREW_UPDATE_FAIL=1 makes `brew update` fail, as offline or with a broken tap.
+# Like real Homebrew, `cleanup` autoremoves orphaned dependencies unless
+# HOMEBREW_NO_AUTOREMOVE is set — recorded as "brew AUTOREMOVED …" so a test
+# can prove tool-update never lets that happen.
 # Outdated lists come back empty once this run's log shows the matching
 # upgrade, so "N updated" is checked against a real re-check.
 echo "brew $*" >> "$CALLS_LOG"
@@ -26,7 +29,13 @@ case "$*" in
       if [ -n "$FAKE_BREW_FAIL" ]; then echo "Error: ffmpeg failed to upgrade" >&2; exit 1; fi
       echo "==> Upgrading ffmpeg 7.1 -> 7.2 (addresses CVE-2026-1234)" ;;
   "upgrade --cask") echo "==> Upgrading iterm2" ;;
-  "cleanup -s")  echo "==> This operation has freed approximately 412MB of disk space." ;;
+  "cleanup -s")
+      if [ -z "$HOMEBREW_NO_AUTOREMOVE" ]; then
+        echo "brew AUTOREMOVED python@3.14" >> "$CALLS_LOG"
+        printf '==> Autoremoving 1 unneeded formula:\nUninstalling /opt/homebrew/Cellar/python@3.14/3.14.10...\n'
+      fi
+      echo "==> This operation has freed approximately 412MB of disk space." ;;
+  "autoremove --dry-run") printf '==> Would autoremove 1 unneeded formula:\npython@3.14\n' ;;
   "cleanup -ns") echo "Would remove: ~/Library/Caches/Homebrew/ffmpeg--7.1.tar.xz" ;;
   "--prefix")    echo "${FAKE_BREW_PREFIX:-/nonexistent/fake-brew}" ;;
   "leaves")      [ -n "$FAKE_BREW_LEAVES" ] && printf '%s\n' $FAKE_BREW_LEAVES ;;

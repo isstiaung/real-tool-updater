@@ -69,7 +69,8 @@ Two properties are load-bearing and worth preserving:
 
 Fakes take `FAKE_*` environment variables to steer one-off scenarios
 (`FAKE_BREW_FAIL`, `FAKE_BREW_UPDATE_FAIL`, `FAKE_BREW_PINNED`, `FAKE_PIPX_FAIL`, `FAKE_CLAUDE_FAIL`,
-`FAKE_RBENV_LOCAL`, `FAKE_GEM_PROMPT`, `FAKE_CODE_OLD`, `FAKE_SWU_OFFLINE`, …)
+`FAKE_RBENV_LOCAL`, `FAKE_GEM_PROMPT`, `FAKE_CODE_OLD`, `FAKE_SWU_OFFLINE`,
+`FAKE_UV_BROKEN`, …)
 so error paths are testable without a second set of stubs. Fakes print the
 real tools' output formats (gh's `[name]:` lines, cargo-update's table, uv's
 "on the latest version") — a fake shaped to fit the parser hides parser bugs.
@@ -118,8 +119,14 @@ absence of an error string.
    the step is a `fail` marked "may be stale" — an unrefreshed index can't
    vouch for "already latest"
 2. **brew casks** (`brew upgrade --cask`)
-3. **brew cleanup** (`brew cleanup -s`)
-4. **uv tools** (`uv tool upgrade --all`)
+3. **brew cleanup** (`brew cleanup -s`), always with
+   `HOMEBREW_NO_AUTOREMOVE=1` (exported by `brew.sh` for every brew call).
+   Homebrew's cleanup otherwise *uninstalls* orphaned dependencies, and it
+   can't see users outside Homebrew: it once removed the `python@3.x` that uv
+   tools were built on. Orphans are listed (`brew autoremove --dry-run`) in
+   the cleanup line instead — never removed
+4. **uv tools** (`uv tool upgrade --all`). Tools whose environment lost its
+   Python are named, with `uv tool install --reinstall <name>` as the fix
 5. **uv self** (`uv self update`)
 6. **npm globals** (`npm update -g`)
 7. **pipx packages** (`pipx upgrade-all`)

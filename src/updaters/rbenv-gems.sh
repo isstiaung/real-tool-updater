@@ -36,6 +36,7 @@ upd_rbenv() {
     return
   fi
 
+  progress $log "updating $n gem(s) ($(short_list "$outdated"))…"
   if rbenv exec gem update >>$log 2>&1; then
     rbenv rehash >>$log 2>&1
     local after

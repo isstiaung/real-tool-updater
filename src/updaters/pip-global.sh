@@ -40,6 +40,7 @@ upd_pip() {
     return
   fi
 
+  progress $log "upgrading $n pip package(s) ($(short_list "$outdated"))…"
   local failed=0 line
   while IFS= read -r line; do
     [[ -z $line ]] && continue

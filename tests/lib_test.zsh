@@ -90,6 +90,14 @@ assert_eq "$(result pipx "pipx" skip "not installed")" "" "a skip line stays sil
 assert_contains "$(result pipx "pipx" fail "upgrade errored")" "upgrade errored" "a fail line is printed"
 assert_contains "$(result macos "macos updates" warn "1 available")" "1 available" "a warn line is printed"
 
+suite "lib.zsh — progress"
+QUIET=0
+out=$(progress $HOME/state/brew.log "upgrading 3 formula(s)…")
+assert_contains "$out" "upgrading 3 formula(s)…" "prints the message"
+assert_contains "$out" "tail -f ~/state/brew.log" "names the log to follow, home shortened to ~"
+QUIET=1
+assert_eq "$(progress /x.log "upgrading…")" "" "silent under --quiet"
+
 suite "lib.zsh — logfile_for"
 RUN_DIR=/tmp/run
 assert_eq "$(logfile_for brew)" "/tmp/run/logs/brew.log" "builds the per-updater log path"

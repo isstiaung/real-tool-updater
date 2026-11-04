@@ -29,6 +29,9 @@ upd_cargo() {
     return
   fi
 
+  # cargo builds updates from source, often for minutes; and unlike the
+  # managers above there's no outdated list yet, so the hint shows every run.
+  progress $log "checking for cargo updates (builds from source — can be slow)…"
   local out rc
   out=$(cargo install-update -a 2>&1); rc=$?
   print -r -- "$out" >> $log

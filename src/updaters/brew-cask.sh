@@ -24,6 +24,7 @@ upd_brew_cask() {
     return
   fi
 
+  progress $log "upgrading $n cask(s) ($(short_list "$outdated"))…"
   if brew upgrade --cask >>$log 2>&1; then
     local after
     after=$(brew outdated --cask --quiet 2>>$log)

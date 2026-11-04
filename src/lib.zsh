@@ -1,6 +1,6 @@
 # lib.zsh — shared helpers, sourced by bin/tool-update
 # zsh only (macOS). Provides: setup_colors, have, nonempty_lines,
-# short_list, upgrade_detail, logfile_for, result, human_time.
+# short_list, upgrade_detail, progress, logfile_for, result, human_time.
 
 # Globals expected from the main script:
 #   USE_COLOR QUIET RUN_DIR RESULTS_FILE DRY_RUN
@@ -58,6 +58,15 @@ upgrade_detail() {
   (( ${#upgraded} )) && out="${#upgraded} updated ($(short_list "${(F)upgraded}"))"
   (( ${#held} )) && out+="; ${#held} held back ($(short_list "${(F)held}"))"
   print -r -- $out
+}
+
+# progress <log> <message> — a dim "working on it" line before a step that can
+# run for minutes while its output goes to a log. Without it the previous hint
+# stays the last thing on screen and a slow download looks like a hang; naming
+# the log gives a way to watch it live. Silent under --quiet.
+progress() {
+  (( QUIET )) && return
+  print -r -- "${C_DIM}  $2 (follow: tail -f ${1/#$HOME/~})${C_RESET}"
 }
 
 # logfile_for <id> — path to that updater's log

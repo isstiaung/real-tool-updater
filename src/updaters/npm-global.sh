@@ -58,6 +58,7 @@ upd_npm() {
     return
   fi
 
+  progress $log "updating $n npm global(s) ($(short_list "$names"))…"
   if $NPM update -g >>$log 2>&1; then
     result npm "npm globals" ok "$(upgrade_detail "$names" "$(_npm_outdated $NPM $log)")"
   else

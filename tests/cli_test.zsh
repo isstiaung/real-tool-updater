@@ -180,10 +180,37 @@ c=$(calls)
 assert_contains "$c" "brew upgrade --formula" "real run upgrades formulas"
 assert_contains "$c" "npm update -g"          "real run updates npm globals"
 
+# A long upgrade's output goes to its log, so without a line of its own the
+# previous hint ("refreshing Homebrew's package index") looks like a hang.
+assert_contains "$out" "upgrading 3 formula(s) (ffmpeg, ripgrep, node)…" "announces a formula upgrade before it starts"
+assert_contains "$out" "tail -f ~/.local/state/tool-update/last-run/logs/brew_formulas.log" "...with the log to follow it live"
+assert_contains "$out" "updating 1 npm global(s) (typescript)…" "announces npm updates too"
+out=$(run_tool --dry-run --only brew)
+assert_not_contains "$out" "upgrading" "a dry run announces no upgrades"
+
 # "N updated" comes from re-checking after the upgrade, so a formula that's
 # still outdated (pinned) is reported as held back rather than updated.
 out=$(FAKE_BREW_PINNED=node run_tool --only brew)
 assert_contains "$out" "2 updated (ffmpeg, ripgrep); 1 held back (node)" "a pinned formula is held back, not 'updated'"
+
+# ---------------------------------------------------------------------------
+suite "cli — brew never autoremoves"
+
+# Homebrew's cleanup uninstalls orphaned dependencies by default. That once
+# deleted the python@3.x a set of uv tools ran on; tool-update must keep them
+# and only say they could go.
+out=$(run_tool --only brew)
+assert_not_contains "$(calls)" "AUTOREMOVED" "cleanup runs with Homebrew's autoremove turned off"
+assert_contains "$(line_of "$out" "brew cleanup")" "1 unused dependency(ies) kept (python@3.14)" "names the orphans it kept"
+assert_contains "$(line_of "$out" "brew cleanup")" "brew autoremove" "...and how to remove them yourself"
+
+# ---------------------------------------------------------------------------
+suite "cli — uv tools with a missing Python"
+
+out=$(FAKE_UV_BROKEN=1 run_tool --only uv); rc=$?
+assert_contains "$(line_of "$out" "uv tools")" "2 with a missing Python (httpx, yt-dlp)" "names the tools whose Python is gone"
+assert_contains "$(line_of "$out" "uv tools")" "uv tool install --reinstall" "...and the command that fixes them"
+assert_eq $rc 1 "...as a failure"
 
 # ---------------------------------------------------------------------------
 suite "cli — fail-soft"

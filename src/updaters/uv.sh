@@ -28,6 +28,17 @@ upd_uv_tools() {
     else
       result uv_tools "uv tools" ok "$u updated ($(short_list "$upgraded"))"
     fi
+    return
+  fi
+
+  # The usual cause: a tool's environment points at a Python that's gone
+  # (e.g. Homebrew removed the python@3.x it was built on). uv says so per
+  # tool, and upgrading can't fix it — only a reinstall can, so say that.
+  local broken
+  broken=$(sed -nE 's/^warning: Tool `([^`]+)` environment not found.*/\1/p' $log | sort -u)
+  local b=$(nonempty_lines "$broken")
+  if (( b > 0 )); then
+    result uv_tools "uv tools" fail "$b with a missing Python ($(short_list "$broken")) — reinstall each: uv tool install --reinstall <name>"
   else
     result uv_tools "uv tools" fail "upgrade errored — see log"
   fi

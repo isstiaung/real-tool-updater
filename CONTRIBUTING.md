@@ -72,7 +72,9 @@ Every updater must:
 - **Don't read stdin.** Updaters already run with stdin closed, because a
   prompt into a log file hangs invisibly; prefer non-interactive flags.
 - **Write raw output to its log** via `logfile_for <id>`, and report one
-  human-sized line via `result`.
+  human-sized line via `result`. Before a step that can run for minutes, call
+  `progress $log "upgrading N thing(s)…"` — with output in a log, the screen
+  otherwise looks frozen.
 - **Never uninstall, pin, or reboot.** `--audit` only ever *prints* suggested
   uninstall commands; it must not run them.
 
