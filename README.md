@@ -7,6 +7,12 @@ One command to update every package manager on your Mac — brew, uv, npm,
 pipx, cargo, rbenv gems, gh extensions, VS Code, Claude Code — then surface
 what changed, flag CVE-tagged updates, and audit tools you no longer use.
 
+https://github.com/user-attachments/assets/94a7b8dd-0cf3-428b-a242-263db7dac2f6
+
+A 41-second video with no sound: the nine separate update commands this
+replaces, then one `tool-update` run on sample data, a line per package
+manager, ending on twelve green ticks.
+
 ## Install
 
 ```sh
